@@ -1,0 +1,20 @@
+{
+  "print_defaults": {
+    "bed_levelling": true,
+    "flow_cali": true,
+    "layer_inspect": true,
+    "timelapse": false,
+    "use_ams": false,
+    "vibration_cali": false
+  },
+  "printer": {
+    "access_code": "YOUR_ACCESS_CODE",
+    "host": "YOUR_PRINTER_IP",
+    "name": "A1 mini",
+    "serial": "YOUR_PRINTER_SERIAL"
+  },
+  "server": {
+    "bind": "0.0.0.0",
+    "port": 8765
+  }
+}

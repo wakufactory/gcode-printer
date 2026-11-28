@@ -1,0 +1,14 @@
+# Local configuration (printer IP / access code) — never commit
+config.json
+
+# Runtime work area
+work/*
+!work/.keep
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store

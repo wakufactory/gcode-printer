@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""G-code モデリング + プリンタ送信 のローカルサーバー (Mac 用)。
+
+標準ライブラリのみで動作する (生成エンジン側で shapely が必要)。
+
+  GET  /                        ブラウザ UI
+  POST /api/generate            JSON + オプション → .gcode.3mf 生成
+  GET  /api/jobs/<id>/file      生成ファイルのダウンロード
+  GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間)
+  POST /api/jobs/<id>/upload    プリンタへアップロードのみ (FTPS)
+  POST /api/jobs/<id>/print     アップロード + 印刷開始 (MQTT, confirm 必須)
+  GET  /api/printer/status      プリンタ状態 (MQTT)
+  POST /api/printer/stop        印刷中止 (MQTT, confirm 必須)
+  GET  /api/config              設定状態 (アクセスコードは返さない)
+
+生成は engine/gcode_model.py をサブプロセスで呼び、
+templates/ フォルダ内の .gcode.3mf (UI で選択) で wrap する。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+ENGINE = ROOT / "engine"
+TEMPLATE_DIR = ROOT / "templates"
+DEFAULT_TEMPLATE = "PETG_lowhplate.gcode.3mf"
+WORK = ROOT / "work"
+sys.path.insert(0, str(ROOT / "server"))
+import sender as snd  # noqa: E402
+from ui import UI_HTML  # noqa: E402
+
+JOBS: dict[str, dict] = {}
+
+
+def load_cfg() -> dict:
+    return snd.load_config()
+
+
+def list_templates() -> list[str]:
+    """templates/ フォルダ内の .gcode.3mf 一覧 (ファイル名のみ)。"""
+    if not TEMPLATE_DIR.is_dir():
+        return []
+    return sorted(p.name for p in TEMPLATE_DIR.glob("*.gcode.3mf")
+                  if p.is_file())
+
+
+def default_template_name() -> str | None:
+    names = list_templates()
+    if DEFAULT_TEMPLATE in names:
+        return DEFAULT_TEMPLATE
+    return names[0] if names else None
+
+
+def resolve_template(name) -> Path:
+    names = list_templates()
+    if not names:
+        raise snd.SenderError(
+            "templates フォルダに .gcode.3mf がありません。"
+            "Studio でスライスしたファイルを templates/ に入れてください")
+    if name:
+        if name not in names:
+            raise snd.SenderError(f"テンプレートが見つかりません: {name}")
+        return TEMPLATE_DIR / name
+    return TEMPLATE_DIR / default_template_name()
+
+
+def job_dir(job_id: str) -> Path:
+    return WORK / job_id
+
+
+def run_generate(model: dict, options: dict, name: str,
+                 template_name=None) -> dict:
+    tpl = resolve_template(template_name)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "model"
+    job_id = f"{stamp}_{slug}"
+    d = job_dir(job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    inp = d / "input.json"
+    out = d / f"{slug}.gcode.3mf"
+    inp.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+
+    cmd = [sys.executable, str(ENGINE / "gcode_model.py"), str(inp),
+           "--output", str(out), "--wrap", str(tpl)]
+    mode = options.get("mode")
+    if mode in ("spiral", "layered"):
+        cmd += ["--mode", mode]
+    if options.get("pitch"):
+        cmd += ["--pitch", str(float(options["pitch"]))]
+    if options.get("speed_factor") not in (None, "", 1, 1.0):
+        cmd += ["--speed-factor", str(float(options["speed_factor"]))]
+    if options.get("speed_slope"):
+        cmd += ["--speed-slope", str(float(options["speed_slope"]))]
+    if options.get("flow_factor") not in (None, "", 1, 1.0):
+        cmd += ["--flow-factor", str(float(options["flow_factor"]))]
+    if options.get("fade_mm") not in (None, ""):
+        cmd += ["--fade-mm", str(float(options["fade_mm"]))]
+    if options.get("no_base"):
+        cmd += ["--no-base"]
+    if options.get("walls"):
+        cmd += ["--walls", str(int(options["walls"]))]
+    if options.get("infill") in ("none", "solid"):
+        cmd += ["--infill", str(options["infill"])]
+    if options.get("seam") in ("back", "corner"):
+        cmd += ["--seam", str(options["seam"])]
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180,
+                          cwd=str(ENGINE))
+    log = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0 or not out.exists():
+        raise snd.SenderError("生成に失敗しました:\n" + log.strip()[-3000:])
+
+    info = snd.validate_3mf(out)
+    job = {"id": job_id, "name": slug, "file": out.name, "template": tpl.name,
+           "size": out.stat().st_size, "log": log.strip(),
+           "warnings": [ln for ln in log.splitlines() if "warning" in ln.lower()],
+           **info}
+    pinfo = extract_path({**job, "_dir": d})
+    job["bbox"] = pinfo["bbox"]
+    job["segments"] = pinfo["count"]
+    with zipfile.ZipFile(out) as zf:
+        plate = next(n for n in zf.namelist()
+                     if n.lower().endswith("plate_1.gcode"))
+        job["z_check"] = check_tail_z(
+            zf.read(plate).decode("utf-8", "replace"))
+    JOBS[job_id] = job | {"_dir": d}
+    (d / "meta.json").write_text(
+        json.dumps({k: v for k, v in job.items() if k != "_dir"},
+                   ensure_ascii=False, indent=2), encoding="utf-8")
+    return job
+
+
+_WORD_RE = re.compile(r"([A-Za-z])(-?\d+(?:\.\d+)?)")
+
+
+def check_tail_z(gcode_text: str) -> dict:
+    """終了コードで Z が本体の最高 Z 未満に戻る箇所がないか検査する。
+
+    生成ファイルをシミュレーションし、本体の最後の押し出しより後ろで、
+    本体の XY 範囲 (5mm マージン) 内へ入る移動が最高 Z + 0.4 未満の
+    高さで行われていたら危険として返す。E のみの動作や相対モード
+    (G91) の移動は対象外。
+    """
+    x = y = z = e = 0.0
+    abs_e = False
+    rel = False
+    last_ext = -1
+    body_max = 0.0
+    bx = [float("inf"), float("inf"), float("-inf"), float("-inf")]
+    recs = []
+    lines = gcode_text.splitlines()
+    marker = -1
+    for i, raw in enumerate(lines):
+        if "MACHINE_END_GCODE_START" in raw:
+            marker = i
+        if not raw or raw[0] == ";":
+            continue
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        cmd = line.split(None, 1)[0].upper()
+        w = {k.upper(): float(v) for k, v in _WORD_RE.findall(line)}
+        if cmd == "M83":
+            abs_e = False
+            continue
+        if cmd == "M82":
+            abs_e = True
+            continue
+        if cmd == "G90":
+            rel = False
+            continue
+        if cmd == "G91":
+            rel = True
+            continue
+        if cmd == "G92":
+            if "E" in w:
+                e = w["E"]
+            continue
+        if cmd not in ("G0", "G1", "G2", "G3"):
+            continue
+        if rel:
+            nx = x + w.get("X", 0.0)
+            ny = y + w.get("Y", 0.0)
+            nz = z + w.get("Z", 0.0)
+        else:
+            nx, ny, nz = w.get("X", x), w.get("Y", y), w.get("Z", z)
+        de = 0.0
+        if "E" in w:
+            de = (w["E"] - e) if abs_e else w["E"]
+            e = w["E"] if abs_e else e + w["E"]
+        ext = cmd == "G1" and de > 0 and (nx, ny, nz) != (x, y, z)
+        recs.append((i, nx, ny, nz, rel, "Z" in w or (nx, ny) != (x, y)))
+        if ext:
+            last_ext = i
+            body_max = max(body_max, nz)
+            bx = [min(bx[0], nx), min(bx[1], ny),
+                  max(bx[2], nx), max(bx[3], ny)]
+        x, y, z = nx, ny, nz
+    start = max(marker, last_ext + 1)
+    hazards = []
+    for (i, nx, ny, nz, r, acts) in recs:
+        if i <= start or r or not acts:
+            continue
+        if (bx[0] - 5 <= nx <= bx[2] + 5 and bx[1] - 5 <= ny <= bx[3] + 5
+                and nz < body_max + 0.4):
+            hazards.append({"line": i + 1, "x": round(nx, 1),
+                            "y": round(ny, 1), "z": round(nz, 2)})
+    return {"ok": not hazards, "body_max_z": round(body_max, 2),
+            "hazards": hazards[:10]}
+_PATH_MAX_SEGMENTS = 150_000
+
+
+def extract_path(job: dict) -> dict:
+    """生成 .gcode.3mf から押し出し区間を取り出して WebGL 用に返す。
+
+    開始/終了 G-code の押し出し (フラッシュやキャリブレーション線) は
+    ベッド外 (X<0 / Y<0) か E のみの動きなので、ベッド内側で実際に
+    移動する G1 区間だけを拾うと本体パスだけが残る。
+    結果は path.json にキャッシュする。
+    """
+    d = job["_dir"]
+    cache = d / "path.json"
+    if cache.exists():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    with zipfile.ZipFile(d / job["file"]) as z:
+        names = [n for n in z.namelist() if n.endswith("plate_1.gcode")]
+        if not names:
+            raise snd.SenderError("3MF 内に G-code が見つかりません")
+        text = z.read(names[0]).decode("utf-8", "replace")
+
+    segs: list[float] = []
+    x = y = z = e = 0.0
+    absolute_e = True   # 既定は絶対 E (M83 で相対に切り替わる)
+    relative_xyz = False
+    for raw in text.splitlines():
+        if not raw or raw[0] in "; ":
+            continue
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        words = {k.upper(): float(v) for k, v in _WORD_RE.findall(line)}
+        cmd = line.split(None, 1)[0].upper()
+        if cmd == "M82":
+            absolute_e = True
+            continue
+        if cmd == "M83":
+            absolute_e = False
+            continue
+        if cmd == "G90":
+            relative_xyz = False
+            continue
+        if cmd == "G91":
+            relative_xyz = True
+            continue
+        if cmd == "G92":
+            if "E" in words:
+                e = words["E"]
+            continue
+        if cmd not in ("G0", "G1", "G2", "G3"):
+            continue
+        if relative_xyz:
+            nx = x + words.get("X", 0.0)
+            ny = y + words.get("Y", 0.0)
+            nz = z + words.get("Z", 0.0)
+        else:
+            nx = words.get("X", x)
+            ny = words.get("Y", y)
+            nz = words.get("Z", z)
+        de = 0.0
+        if "E" in words:
+            de = (words["E"] - e) if absolute_e else words["E"]
+            e = words["E"] if absolute_e else e + words["E"]
+        if (cmd == "G1" and de > 0 and (nx, ny, nz) != (x, y, z)
+                and 0.0 <= x <= 180.0 and 0.0 <= y <= 180.0
+                and 0.0 <= nx <= 180.0 and 0.0 <= ny <= 180.0
+                and 0.0 <= z <= 250.0 and 0.0 <= nz <= 250.0):
+            segs += [round(x, 2), round(y, 2), round(z, 2),
+                     round(nx, 2), round(ny, 2), round(nz, 2)]
+        x, y, z = nx, ny, nz
+
+    nseg = len(segs) // 6
+    if nseg > _PATH_MAX_SEGMENTS:
+        stride = -(-nseg // _PATH_MAX_SEGMENTS)
+        segs = [v for i in range(0, nseg, stride)
+                for v in segs[i * 6:(i + 1) * 6]]
+        nseg = len(segs) // 6
+    if nseg:
+        xs, ys, zs = segs[0::3], segs[1::3], segs[2::3]
+        bbox = [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+    else:
+        bbox = [0, 0, 0, 0, 0, 0]
+    result = {"segments": segs, "count": nseg, "bbox": bbox}
+    cache.write_text(json.dumps(result), encoding="utf-8")
+    return result
+
+
+def public_job(job: dict) -> dict:
+    return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GcodePrinterMac/1.0"
+
+    def log_message(self, fmt, *args):  # 静かにする
+        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+
+    # ---------------------------------------------------------- helpers
+    def send_json(self, obj, status=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0:
+            return {}
+        return json.loads(self.rfile.read(n).decode("utf-8"))
+
+    def fail(self, msg, status=400):
+        self.send_json({"ok": False, "error": str(msg)}, status)
+
+    # ---------------------------------------------------------- GET
+    def do_GET(self):
+        path = urlparse(self.path).path
+        try:
+            if path == "/" or path == "/index.html":
+                body = UI_HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/api/config":
+                cfg = load_cfg()
+                p = cfg.get("printer", {})
+                self.send_json({"ok": True, "configured": cfg["_configured"],
+                                "host": p.get("host", ""), "serial": p.get("serial", ""),
+                                "templates": list_templates(),
+                                "template": default_template_name()})
+                return
+            if path == "/api/printer/status":
+                self.send_json({"ok": True, "status": snd.status(load_cfg())})
+                return
+            m = re.fullmatch(r"/api/jobs/([^/]+)/(file|path)", path)
+            if m:
+                job = JOBS.get(m.group(1))
+                if not job:
+                    return self.fail("ジョブが見つかりません", 404)
+                if m.group(2) == "path":
+                    self.send_json({"ok": True, **extract_path(job)})
+                    return
+                target = job["_dir"] / job["file"]
+                if not target.exists():
+                    return self.fail("ファイルがありません", 404)
+                body = target.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition",
+                                 f'attachment; filename="{job["file"]}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.fail("not found", 404)
+        except snd.SenderError as e:
+            self.fail(e)
+        except Exception as e:  # noqa: BLE001
+            self.fail(f"サーバーエラー: {e}", 500)
+
+    # ---------------------------------------------------------- POST
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            body = self.read_json()
+            if path == "/api/printer/stop":
+                dry = bool(body.get("dry_run", True))
+                if not dry and body.get("confirm") is not True:
+                    return self.fail("印刷中止には confirm が必要です")
+                result = snd.stop_print(load_cfg(), dry_run=dry)
+                self.send_json({"ok": True, "result": result})
+                return
+            if path == "/api/generate":
+                model = body.get("model")
+                if not isinstance(model, (dict, list)):
+                    return self.fail("model (JSON) が必要です")
+                job = run_generate(model, body.get("options") or {},
+                                   str(body.get("name") or "model"),
+                                   body.get("template"))
+                self.send_json({"ok": True, "job": public_job(job)})
+                return
+            m = re.fullmatch(r"/api/jobs/([^/]+)/(upload|print)", path)
+            if m:
+                job = JOBS.get(m.group(1))
+                if not job:
+                    return self.fail("ジョブが見つかりません", 404)
+                cfg = load_cfg()
+                target = job["_dir"] / job["file"]
+                dry = bool(body.get("dry_run", True))
+                if m.group(2) == "upload":
+                    result = snd.upload(cfg, target, dry_run=dry)
+                else:
+                    if not dry and body.get("confirm") is not True:
+                        return self.fail("印刷開始には confirm が必要です")
+                    opts = {}
+                    raw_opts = body.get("options") or {}
+                    for key in ("bed_levelling", "flow_cali", "vibration_cali",
+                                "timelapse", "layer_inspect", "use_ams"):
+                        if key in raw_opts:
+                            opts[key] = bool(raw_opts[key])
+                    result = snd.start_print(cfg, target, options=opts,
+                                             dry_run=dry)
+                self.send_json({"ok": True, "result": result})
+                return
+            self.fail("not found", 404)
+        except snd.SenderError as e:
+            self.fail(e)
+        except Exception as e:  # noqa: BLE001
+            self.fail(f"サーバーエラー: {e}", 500)
+
+
+def main():
+    cfg_path = ROOT / "config.json"
+    port, bind = 8765, "0.0.0.0"
+    if cfg_path.exists():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            port = int(data.get("server", {}).get("port", port))
+            bind = str(data.get("server", {}).get("bind", bind))
+        except ValueError:
+            pass
+    WORK.mkdir(exist_ok=True)
+    httpd = ThreadingHTTPServer((bind, port), Handler)
+    print(f"G-code プリンタサーバー起動: http://localhost:{port}/ "
+          f"(LAN 内の他端末からは http://<このMacのIP>:{port}/ )")
+    print("終了は Ctrl+C")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

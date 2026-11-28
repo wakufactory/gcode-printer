@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""統合フロントエンド: 入力 × 生成方式 × 出力形式を直交に選べる CLI。
+
+入力 (JSON の内容から自動判別、"type" で明示も可):
+  points   {"points": [[x,y,z], ...]}        3D 点列 (一筆書きパス)
+  layers   {"layers": [{"points": [[x,y],...]}, ...]}  層ごとの輪郭
+  revolve  {"r": "式", "z_max": mm, ...}      回転体 (tube 形式)
+  strand   {"x": "式", "y": "式", "z_max": mm} 1本の上昇曲線
+  curve    {"x": "式", "y": "式", "turns": n}  層レベル z の x(z), y(z)
+
+生成方式 (--mode):
+  spiral   スパイラル一筆書き
+  layered  積層型 (層ごとに輪郭を描く)
+
+  組合せの可否:
+    points  : spiral のみ (点列はパスそのもの)
+    layers  : 両方 (spiral は輪郭間を補間して螺旋化。穴は無視)
+    revolve : 両方 (layered は層ごとに断面をサンプル)
+    strand  : spiral のみ (断面を持たない)
+    curve   : 両方 (layered は層ごとに [n, n+1) の閉曲線をサンプル)
+
+出力 (本体 G-code の生成と、ファイルへの出し方は分離している):
+  --output out.gcode            そのまま .gcode で書く
+  --template dummy.gcode        開始/終了コードと設定をテンプレートから流用
+  --wrap dummy.gcode.3mf        テンプレートの plate_1.gcode を差し替えて
+                                .gcode.3mf として書く (MD5 再計算)
+  テンプレートなしの .gcode は最小構成の開始/終了コードになる。
+
+エンジン本体は contour_to_gcode.py (積層) と onestroke_gcode.py
+(スパイラル) で、このファイルは入力の判別・変換と出力の振り分けだけを行う。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+import contour_to_gcode as base
+import onestroke_gcode as ost
+from contour_to_gcode import Settings
+
+
+# ---------------------------------------------------------------- 入力判別
+def detect_type(data) -> str:
+    if isinstance(data, list):
+        return "layers"
+    if "type" in data:
+        return str(data["type"])
+    if "layers" in data:
+        return "layers"
+    if "points" in data:
+        pts = data["points"]
+        if pts and len(pts[0]) >= 3:
+            return "points"
+        return "layers"  # 2D 点列は1層分の輪郭とみなす
+    if "r" in data:
+        return "revolve"
+    if "x" in data and "y" in data:
+        return "curve" if "turns" in data else "strand"
+    raise ValueError("入力形式を判別できません (points / layers / r / x,y のいずれかが必要)")
+
+
+# ---------------------------------------------------------------- 変換器
+def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
+    """回転体パラメータ → 層ごとの断面ポリゴン列 (layered 用)。"""
+    z_max = float(spec["z_max"])
+    count = max(1, round(z_max / s.layer_height))
+    layers = []
+    for i in range(count):
+        z = s.first_layer_height + i * s.layer_height
+        t = z / z_max if z_max else 0.0
+        r = ost._eval_expr(spec["r"], z, t)
+        cx = ost._eval_expr(spec.get("cx", 0), z, t)
+        cy = ost._eval_expr(spec.get("cy", 0), z, t)
+        rot = ost._eval_expr(spec.get("rot", 0), z, t)
+        exp = ost._eval_expr(spec.get("exp", 2), z, t)
+        # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
+        r = max(r, 0.3)
+        pts = base.superellipse_points(r, r, exp, rot, n)
+        layers.append({"points": [(x + cx, y + cy) for x, y in pts]})
+    return layers
+
+
+def curve_to_layers(spec: dict, s: Settings, dense: int = 360):
+    """curve 形式 → 層ごとの閉曲線ポリゴン列 (layered 用)。
+
+    層 n の輪郭は ζ ∈ [n, n+1) の曲線そのもの。ピッチは層高に合わせる。
+    """
+    turns = int(float(spec["turns"]))
+    p = s.layer_height
+    layers = []
+    for n in range(turns):
+        pts = []
+        for j in range(dense):
+            zeta = n + j / dense
+            theta = 2 * math.pi * (j / dense)
+            extra = {"theta": theta, "h": zeta * p}
+            pts.append((ost._eval_expr(spec["x"], zeta, zeta / turns, extra),
+                        ost._eval_expr(spec["y"], zeta, zeta / turns, extra)))
+        layers.append({"points": pts})
+    return layers
+
+
+def _signed_area(pts) -> float:
+    return 0.5 * sum(a[0] * b[1] - b[0] * a[1]
+                     for a, b in zip(pts, pts[1:] + pts[:1]))
+
+
+def _resample_closed(pts, n: int):
+    """閉曲線を弧長等分で n 点にリサンプルする。"""
+    cs = [(float(x), float(y)) for x, y in pts]
+    if _signed_area(cs) < 0:
+        cs.reverse()
+    seg = [math.hypot(b[0] - a[0], b[1] - a[1])
+           for a, b in zip(cs, cs[1:] + cs[:1])]
+    total = sum(seg)
+    if total <= 0:
+        raise ValueError("輪郭の長さが 0 です")
+    out = []
+    j = 0
+    acc = 0.0
+    for k in range(n):
+        target = total * k / n
+        while j < len(cs) - 1 and acc + seg[j] < target:
+            acc += seg[j]
+            j += 1
+        f = (target - acc) / seg[j] if seg[j] > 0 else 0.0
+        a, b = cs[j], cs[(j + 1) % len(cs)]
+        out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+    return out
+
+
+def spiralize_layers(layers, s: Settings, pitch: float, n: int = 240):
+    """層ごとの輪郭列 → スパイラル一筆書きパス (輪郭間を線形補間)。
+
+    土台リングは付かない (最初の1周がそのままベッドに乗る)。
+    穴 (holes) は螺旋化できないので無視する。
+    """
+    if any(layer.get("holes") for layer in layers):
+        print("warning: spiral モードでは穴 (holes) は無視されます")
+    contours = [_resample_closed(layer["points"], n) for layer in layers]
+    # 開始点を前層の開始点に最も近い点へ回して、補間のねじれを抑える
+    for i in range(1, len(contours)):
+        px, py = contours[i - 1][0]
+        k = min(range(n), key=lambda j: (contours[i][j][0] - px) ** 2
+                + (contours[i][j][1] - py) ** 2)
+        contours[i] = contours[i][k:] + contours[i][:k]
+    zs = [float(layer["z"]) if "z" in layer
+          else s.first_layer_height + i * pitch
+          for i, layer in enumerate(layers)]
+    points = []
+    for i in range(len(contours) - 1):
+        for k in range(n):
+            u = k / n
+            x = contours[i][k][0] + (contours[i + 1][k][0] - contours[i][k][0]) * u
+            y = contours[i][k][1] + (contours[i + 1][k][1] - contours[i][k][1]) * u
+            points.append((x, y, zs[i] + (zs[i + 1] - zs[i]) * u))
+    points.append((contours[-1][0][0], contours[-1][0][1], zs[-1]))
+    return points, None, {}
+
+
+# ---------------------------------------------------------------- 出力
+def emit(body: str, s: Settings, args, dummy_text, layer_count: int,
+         filament_mm: float, spiral: bool) -> None:
+    """本体 G-code をファイルへ出す (生成と packaging の分離点)。"""
+    if args.wrap:
+        info = base.wrap_3mf(args.wrap, body, args.output, dummy=dummy_text,
+                             layer_count=layer_count,
+                             filament_mm=filament_mm,
+                             spiral_mode_patch=spiral)
+        print(f"wrap: md5={info['md5']} gcode_bytes={info['bytes']}")
+    elif args.template:
+        head, tail = base.split_template(dummy_text)
+        if spiral:
+            head = re.sub(r"^; spiral_mode = 0$", "; spiral_mode = 1",
+                          head, count=1, flags=re.M)
+        args.output.write_text(base.assemble(head, body, tail),
+                               encoding="utf-8")
+    else:
+        args.output.write_text(base.standalone_header(s) + body
+                               + base.standalone_footer(s), encoding="utf-8")
+    print(f"output: {args.output}")
+
+
+def setup_settings(args):
+    """テンプレートがあれば設定 (CONFIG) と純正スタイルを取り込む。"""
+    s = Settings()
+    dummy_text = None
+    notes: list[str] = []
+    if args.template or args.wrap:
+        if args.wrap:
+            dummy_text, _ = base.read_plate_gcode(args.wrap)
+        else:
+            dummy_text = args.template.read_text(encoding="utf-8",
+                                                 errors="replace")
+        s.native_style = True
+        m = re.search(r"^; OBJECT_ID: (\d+)", dummy_text, re.M)
+        if m:
+            s.object_id = int(m.group(1))
+        if not args.no_config:
+            cfg = base.parse_config_block(dummy_text)
+            notes = base.apply_config(s, cfg, filament_index=args.filament_index)
+    base._center_flag["needed"] = not args.absolute
+    return s, dummy_text, notes
+
+
+# ---------------------------------------------------------------- 本体
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(
+        description="入力 × 生成方式 × 出力形式を直交に選べる G-code 生成")
+    ap.add_argument("input", type=Path, help="入力 JSON (形式は自動判別)")
+    ap.add_argument("--mode", choices=["spiral", "layered"], default=None,
+                    help="生成方式 (既定: 入力の自然な方式)")
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--preview", type=Path)
+    ap.add_argument("--export-path", type=Path)
+    ap.add_argument("--pitch", type=float, default=None,
+                    help="スパイラルの1周あたりの上昇量 (既定: 層高)")
+    ap.add_argument("--no-base", action="store_true",
+                    help="スパイラルの土台リングを付けない (param 系のみ)")
+    ap.add_argument("--fade-mm", type=float, default=10.0)
+    ap.add_argument("--speed-factor", type=float, default=1.0,
+                    help="基本速度への倍率 (全体一律、実験用)")
+    ap.add_argument("--speed-slope", type=float, default=None, metavar="MIN",
+                    help="斜面適応減速 (spiral のみ): 横ずれが保守基準に"
+                         "達する区間で速度倍率を MIN まで下げる")
+    ap.add_argument("--flow-factor", type=float, default=1.0,
+                    help="流量 (フロー比) への倍率 (全体一律、実験用)")
+    ap.add_argument("--walls", type=int, default=1, help="layered の壁の周数")
+    ap.add_argument("--seam", choices=["back", "corner"], default="back",
+                    help="layered のシーム位置 (back: -Y 方向 / corner: 左下の角)")
+    ap.add_argument("--infill", default="none",
+                    help="layered の中埋め (solid で45°ハッチ)")
+    ap.add_argument("--absolute", action="store_true",
+                    help="座標をベッド中心へ寄せず、そのまま使う")
+    tpl = ap.add_mutually_exclusive_group()
+    tpl.add_argument("--template", type=Path, help="ダミー .gcode")
+    tpl.add_argument("--wrap", type=Path, help="ダミー .gcode.3mf")
+    ap.add_argument("--filament-index", type=int, default=0)
+    ap.add_argument("--no-config", action="store_true")
+    args = ap.parse_args(argv)
+
+    data = json.loads(args.input.read_text(encoding="utf-8"))
+    itype = detect_type(data)
+    mode = args.mode or ("layered" if itype == "layers" else "spiral")
+    if mode == "layered" and itype in ("points", "strand"):
+        print(f"error: {itype} 入力は断面を持たないため layered では出せません"
+              f" (spiral を使ってください)", file=sys.stderr)
+        return 2
+
+    s, dummy_text, notes = setup_settings(args)
+    if args.flow_factor != 1.0:
+        s.flow_ratio *= args.flow_factor
+        print(f"flow factor: {args.flow_factor:.2f} "
+              f"(flow ratio {s.flow_ratio:.3f})")
+    # ピッチは層高と独立に指定できる (例: 0.1 で横ずれ半減・周回数2倍)。
+    # 未指定ならテンプレート/既定の層高に一致させる
+    pitch = args.pitch if args.pitch is not None else s.layer_height
+
+    if mode == "spiral":
+        meta: dict = {}
+        thicknesses = None
+        if itype == "points":
+            raw = [tuple(map(float, p)) for p in data["points"]]
+        elif itype == "layers":
+            layers = base.load_layers(args.input)
+            raw, thicknesses, meta = spiralize_layers(layers, s, pitch)
+        else:  # revolve / strand / curve は onestroke 側の param として読む
+            raw, thicknesses, meta = ost.load_param(
+                args.input, s, pitch, base=not args.no_base)
+        if args.absolute:
+            points = raw
+        else:
+            points = [(x + s.center_x, y + s.center_y, z) for x, y, z in raw]
+        if args.export_path:
+            args.export_path.write_text(json.dumps(
+                {"points": [[round(float(x), 4), round(float(y), 4),
+                             round(float(z), 4)] for x, y, z in raw]},
+                ensure_ascii=False, indent=1), encoding="utf-8")
+        speeds = ost.build_speed_factors(points, pitch, s,
+                                         args.speed_factor, args.speed_slope)
+        if speeds:
+            print(f"speed factor: {min(speeds):.2f}..{max(speeds):.2f}")
+        body, stats = ost.build_onestroke_body(
+            points, s, pitch, thicknesses=thicknesses, fade_mm=args.fade_mm,
+            speeds=speeds)
+        if (s.max_volumetric_speed
+                and stats["max_volumetric_mm3s"] > s.max_volumetric_speed * 1.05):
+            print(f"warning: 最大体積流量 {stats['max_volumetric_mm3s']:.1f}mm3/s"
+                  f" がキャップ {s.max_volumetric_speed:.1f}mm3/s を超えています")
+        layer_count = max(1, int(stats["z_max"] / s.layer_height))
+        emit(body, s, args, dummy_text, layer_count,
+             stats["filament_mm"], spiral=True)
+        if meta.get("base_segments"):
+            contact = meta["base_length_mm"] * s.line_width
+            print(f"base: {meta['base_segments']} segments, "
+                  f"path={meta['base_length_mm']:.0f}mm, "
+                  f"contact area ~{contact:.0f}mm2")
+        print(f"segments={stats['segments']} path={stats['path_mm']:.1f}mm "
+              f"Z {stats['z_min']:.2f}..{stats['z_max']:.2f}mm "
+              f"filament={stats['filament_mm']:.1f}mm ({stats['filament_g']:.2f}g)")
+        preview_points = points
+    else:  # layered
+        if itype == "layers":
+            layers = base.load_layers(args.input)
+        elif itype == "revolve":
+            layers = revolve_to_layers(data, s)
+        elif itype == "curve":
+            layers = curve_to_layers(data, s)
+        else:
+            print(f"error: {itype} は layered 非対応です", file=sys.stderr)
+            return 2
+        if args.speed_factor != 1.0:
+            # layered は層単位の速度設定に倍率を掛ける (キャップは別途効く)
+            s.print_speed *= args.speed_factor
+            s.first_layer_speed *= args.speed_factor
+            print(f"speed factor: {args.speed_factor:.2f} (layered)")
+        if args.speed_slope is not None:
+            print("warning: --speed-slope は spiral のみ対応のため無視します")
+        body, stats = base.build_body(layers, s, args.walls, args.infill,
+                                      args.seam)
+        emit(body, s, args, dummy_text, stats["layers"],
+             stats["filament_mm"], spiral=False)
+        print(f"layers={stats['layers']} loops={stats['loops']} "
+              f"filament={stats['filament_mm']:.1f}mm ({stats['filament_g']:.2f}g)")
+        preview_points = []
+        for i, layer in enumerate(layers):
+            z = float(layer["z"]) if "z" in layer else \
+                s.first_layer_height + i * s.layer_height
+            preview_points += [(x, y, z) for x, y in layer["points"]]
+
+    if notes:
+        print("config applied:")
+        for n in notes:
+            print(f"  {n}")
+    if args.preview:
+        ost.make_preview(preview_points, args.preview)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
