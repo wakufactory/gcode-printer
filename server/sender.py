@@ -278,7 +278,7 @@ def status(cfg: dict, collect_seconds: float = 4.0) -> dict:
         client.disconnect()
     keys = ("gcode_state", "mc_percent", "mc_remaining_time", "layer_num",
             "total_layer_num", "nozzle_temper", "bed_temper", "subtask_name",
-            "gcode_file", "print_error", "wifi_signal")
+            "gcode_file", "print_error", "wifi_signal", "lights_report")
     return {k: state.get(k) for k in keys if k in state} | {"raw_ok": bool(state)}
 
 
@@ -363,14 +363,41 @@ def stop_print(cfg: dict, dry_run: bool = False) -> dict:
     return {"stopped": True, "state_after": after.get("gcode_state")}
 
 
+def set_light(cfg: dict, on: bool, dry_run: bool = False) -> dict:
+    """チャンバーライトのオン/オフ (MQTT の system ledctrl コマンド)。"""
+    payload = {"system": {
+        "sequence_id": "0", "command": "ledctrl",
+        "led_node": "chamber_light",
+        "led_mode": "on" if on else "off",
+        "led_on_time": 500, "led_off_time": 500,
+        "loop_times": 0, "interval_time": 0}}
+    if dry_run:
+        host = str(cfg.get("printer", {}).get("host") or "(未設定)")
+        return {"dry_run": True, "action": "light", "host": host,
+                "payload": payload}
+    host, serial, code = _printer(cfg)
+    client = MqttClient(host, 8883, "bblp", code)
+    try:
+        client.connect()
+        client.publish(f"device/{serial}/request", json.dumps(payload))
+    except MqttError as e:
+        raise SenderError(f"ライト制御コマンドの送信に失敗しました: {e}")
+    finally:
+        client.disconnect()
+    return {"light": "on" if on else "off"}
+
+
 # ------------------------------------------------------------------ CLI
 def main() -> int:
     ap = argparse.ArgumentParser(description="Bambu プリンタへ LAN 送信")
     ap.add_argument("command",
-                    choices=["status", "upload", "print", "ftps-test", "stop"])
+                    choices=["status", "upload", "print", "ftps-test", "stop",
+                             "light"])
     ap.add_argument("file", nargs="?", type=Path)
     ap.add_argument("--config", type=Path, default=None)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--state", choices=["on", "off"], default="on",
+                    help="light コマンド用")
     args = ap.parse_args()
     cfg = load_config(args.config)
     try:
@@ -378,6 +405,9 @@ def main() -> int:
             result = status(cfg)
         elif args.command == "stop":
             result = stop_print(cfg, dry_run=args.dry_run)
+        elif args.command == "light":
+            result = set_light(cfg, args.state == "on",
+                               dry_run=args.dry_run)
         elif args.command == "ftps-test":
             result = ftps_test(cfg)
         elif args.command == "upload":

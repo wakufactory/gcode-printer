@@ -10,6 +10,11 @@
   POST /api/jobs/<id>/upload    プリンタへアップロードのみ (FTPS)
   POST /api/jobs/<id>/print     アップロード + 印刷開始 (MQTT, confirm 必須)
   GET  /api/printer/status      プリンタ状態 (MQTT)
+  GET  /api/camera/state        カメラポンプの状態
+  GET  /api/camera/frame        カメラの最新フレーム (JPEG)
+  GET  /api/camera/stream       カメラの MJPEG ストリーム
+  POST /api/camera/power        カメラポンプの開始/停止 {on: bool}
+  POST /api/printer/light       チャンバーライト {on: bool}
   POST /api/printer/stop        印刷中止 (MQTT, confirm 必須)
   GET  /api/config              設定状態 (アクセスコードは返さない)
 
@@ -35,10 +40,21 @@ TEMPLATE_DIR = ROOT / "templates"
 DEFAULT_TEMPLATE = "PETG_lowhplate.gcode.3mf"
 WORK = ROOT / "work"
 sys.path.insert(0, str(ROOT / "server"))
+import camera as cam  # noqa: E402
 import sender as snd  # noqa: E402
 from ui import UI_HTML  # noqa: E402
 
 JOBS: dict[str, dict] = {}
+PUMP = cam.CameraPump()
+
+
+def camera_target() -> tuple[str, str] | None:
+    """config からカメラ接続先 (host, access_code) を返す。未設定なら None。"""
+    try:
+        host, _serial, code = snd._printer(load_cfg())
+    except snd.SenderError:
+        return None
+    return host, code
 
 
 def load_cfg() -> dict:
@@ -354,6 +370,29 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/printer/status":
                 self.send_json({"ok": True, "status": snd.status(load_cfg())})
                 return
+            if path == "/api/camera/state":
+                tgt = camera_target()
+                self.send_json({"ok": True, "configured": tgt is not None,
+                                **PUMP.state()})
+                return
+            if path == "/api/camera/frame":
+                tgt = camera_target()
+                if tgt is None:
+                    return self.fail("プリンタが未設定です")
+                PUMP.start(*tgt)
+                _seq, frame = PUMP.latest()
+                if frame is None:
+                    return self.fail("カメラのフレームがまだ届いていません", 503)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(frame)))
+                self.end_headers()
+                self.wfile.write(frame)
+                return
+            if path == "/api/camera/stream":
+                self._serve_camera_stream()
+                return
             m = re.fullmatch(r"/api/jobs/([^/]+)/(file|path)", path)
             if m:
                 job = JOBS.get(m.group(1))
@@ -380,11 +419,50 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             self.fail(f"サーバーエラー: {e}", 500)
 
+    def _serve_camera_stream(self):
+        tgt = camera_target()
+        if tgt is None:
+            return self.fail("プリンタが未設定です")
+        PUMP.start(*tgt)
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        seq = 0
+        try:
+            while True:
+                seq, frame = PUMP.wait_frame(seq, timeout=20.0)
+                if frame is None:
+                    continue
+                self.wfile.write(
+                    b"--frame\r\nContent-Type: image/jpeg\r\n"
+                    b"Content-Length: " + str(len(frame)).encode()
+                    + b"\r\n\r\n" + frame + b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
     # ---------------------------------------------------------- POST
     def do_POST(self):
         path = urlparse(self.path).path
         try:
             body = self.read_json()
+            if path == "/api/camera/power":
+                if body.get("on"):
+                    tgt = camera_target()
+                    if tgt is None:
+                        return self.fail("プリンタが未設定です")
+                    PUMP.start(*tgt)
+                else:
+                    PUMP.stop()
+                self.send_json({"ok": True, **PUMP.state()})
+                return
+            if path == "/api/printer/light":
+                result = snd.set_light(load_cfg(), bool(body.get("on")),
+                                       dry_run=bool(body.get("dry_run", False)))
+                self.send_json({"ok": True, "result": result})
+                return
             if path == "/api/printer/stop":
                 dry = bool(body.get("dry_run", True))
                 if not dry and body.get("confirm") is not True:

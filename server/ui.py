@@ -157,6 +157,22 @@ UI_HTML = r"""<!DOCTYPE html>
       <div class="hint">実行中の印刷を止めます (生成ジョブを選んでいなくても使えます)。</div>
     </fieldset>
 
+    <fieldset>
+      <legend>カメラ</legend>
+      <div class="row">
+        <button id="camBtn" type="button">カメラを表示</button>
+        <span id="camState" class="hint"></span>
+      </div>
+      <img id="camImg" alt="プリンタのカメラ映像" style="width:100%; display:none; border-radius:6px; margin-top:8px">
+      <div class="hint">A1 mini のカメラは 0.5〜1 fps 程度の静止画ストリームです。表示中はサーバーがプリンタのカメラに接続し続けます。</div>
+      <div class="row" style="margin-top:8px">
+        <label style="display:flex; align-items:center; gap:6px; margin:0">
+          <input type="checkbox" id="lightChk" style="width:auto"> チャンバーライト
+        </label>
+        <span id="lightState" class="hint"></span>
+      </div>
+    </fieldset>
+
     <h3 style="font-size:13px">ログ</h3>
     <pre id="logPre"></pre>
   </section>
@@ -384,6 +400,14 @@ async function refreshStatus() {
       "プリンタ: " + cfg.host + " 状態=" + (st.gcode_state ?? "?") +
       prog +
       " ノズル=" + (st.nozzle_temper ?? "?") + "℃ ベッド=" + (st.bed_temper ?? "?") + "℃";
+    // ライトの実状態をスイッチに同期 (操作直後は上書きしない)
+    if (Array.isArray(st.lights_report) && Date.now() - lastLightToggle > 5000) {
+      const cl = st.lights_report.find(v => v.node === "chamber_light");
+      if (cl) {
+        $("lightChk").checked = cl.mode === "on";
+        $("lightState").textContent = cl.mode === "on" ? "点灯" : "消灯";
+      }
+    }
     schedulePoll(st.gcode_state);
   } catch (e) {
     $("printerPill").textContent = "プリンタ: 接続できません (" + e.message + ")";
@@ -474,6 +498,48 @@ $("stopBtn").addEventListener("click", async () => {
     log(JSON.stringify(data.result, null, 2));
     if (!dry) setTimeout(refreshStatus, 1500);
   } catch (e) { log("中止エラー: " + e.message); }
+});
+
+let lastLightToggle = 0;
+$("lightChk").addEventListener("click", async () => {
+  const on = $("lightChk").checked;
+  lastLightToggle = Date.now();
+  try {
+    await api("/api/printer/light", { on });
+    $("lightState").textContent = on ? "点灯" : "消灯";
+  } catch (e) {
+    $("lightChk").checked = !on;
+    $("lightState").textContent = "エラー: " + e.message;
+  }
+});
+
+let camOn = false;
+let camPoll = null;
+async function camStatePoll() {
+  try {
+    const st = await api("/api/camera/state");
+    if (!st.configured) { $("camState").textContent = "プリンタ未設定"; return; }
+    $("camState").textContent = st.connected
+      ? "接続中 (" + st.frames + " フレーム)"
+      : "接続待ち…" + (st.last_error ? " (" + st.last_error + ")" : "");
+  } catch (e) { $("camState").textContent = "状態取得エラー"; }
+}
+$("camBtn").addEventListener("click", async () => {
+  camOn = !camOn;
+  $("camBtn").textContent = camOn ? "カメラを止める" : "カメラを表示";
+  if (camOn) {
+    try { await api("/api/camera/power", { on: true }); } catch (e) { log("カメラ開始エラー: " + e.message); }
+    $("camImg").style.display = "block";
+    $("camImg").src = "/api/camera/stream?t=" + Date.now();
+    camStatePoll();
+    camPoll = setInterval(camStatePoll, 5000);
+  } else {
+    clearInterval(camPoll);
+    $("camImg").removeAttribute("src");
+    $("camImg").style.display = "none";
+    $("camState").textContent = "";
+    try { await api("/api/camera/power", { on: false }); } catch (e) {}
+  }
 });
 
 $("saveJsonBtn").addEventListener("click", () => {
