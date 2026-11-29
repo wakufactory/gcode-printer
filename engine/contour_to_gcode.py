@@ -266,6 +266,11 @@ class GcodeBuilder:
         self.add(f"G1 {self._e_str()} F{self.s.retract_speed * 60:.0f} ; unretract")
 
 
+# この距離を超えるトラベルではリトラクトして糸引きの橋を防ぐ。
+# 同心ループ間 (線幅 0.42) や合流層のループ間 (約0.08) は対象外
+RETRACT_MIN_TRAVEL_MM = 1.0
+
+
 def build_body(layers, s: Settings, walls: int, infill: str,
                seam: str = "back") -> tuple[str, dict]:
     """輪郭スタック → 層ごとの G-code 本体 (開始/終了コードなし)。"""
@@ -337,8 +342,21 @@ def build_body(layers, s: Settings, walls: int, infill: str,
             loop = rotate_to_seam(loop, cx, cy, seam)
             sx, sy = loop[0]
             if b.cur is not None:
+                # 長いトラベルはリトラクトで切る。無リトラクトだと
+                # 糸引きがそのまま橋になり、外壁と内壁がシーム位置で
+                # つながって見える (プレビューは押し出ししか描かない
+                # ので差が分からない)。近い移動 (同心ループ間や合流層)
+                # は従来どおり連続させる
+                long_travel = (math.hypot(sx - b.cur[0], sy - b.cur[1])
+                               > RETRACT_MIN_TRAVEL_MM)
+                if long_travel:
+                    b.retract()
                 b.add(f"{hop_cmd} Z{z + s.z_hop:.3f} F{ s.travel_speed * 60:.0f}")
-            b.travel(sx, sy, z)
+                b.travel(sx, sy, z)
+                if long_travel:
+                    b.unretract()
+            else:
+                b.travel(sx, sy, z)
             for (x, y) in loop[1:] + [loop[0]]:
                 b.extrude_to(x, y, thickness, speed)
 
@@ -354,8 +372,21 @@ def build_body(layers, s: Settings, walls: int, infill: str,
             angle = 45.0 if i % 2 == 0 else -45.0
             for seg in hatch_lines(poly, s, walls, angle):
                 (x0, y0), (x1, y1) = seg[0], seg[-1]
+                # 現在位置に近い端から描く (往復順序)。1本ごとの
+                # トラベルが間隔分だけになり、リトラクトも不要になる
+                if b.cur is not None and (
+                        math.hypot(x1 - b.cur[0], y1 - b.cur[1])
+                        < math.hypot(x0 - b.cur[0], y0 - b.cur[1])):
+                    (x0, y0), (x1, y1) = (x1, y1), (x0, y0)
+                long_travel = (b.cur is not None
+                               and math.hypot(x0 - b.cur[0], y0 - b.cur[1])
+                               > RETRACT_MIN_TRAVEL_MM)
+                if long_travel:
+                    b.retract()
                 b.add(f"{hop_cmd} Z{z + s.z_hop:.3f} F{s.travel_speed * 60:.0f}")
                 b.travel(x0, y0, z)
+                if long_travel:
+                    b.unretract()
                 b.extrude_to(x1, y1, thickness, speed)
 
     b.retract()
