@@ -66,10 +66,22 @@ def detect_type(data) -> str:
 
 # ---------------------------------------------------------------- 変換器
 def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
-    """回転体パラメータ → 層ごとの断面ポリゴン列 (layered 用)。"""
+    """回転体パラメータ → 層ごとの断面ポリゴン列 (layered 用)。
+
+    任意の "r_in" 式を与えると内側の穴つき断面になる (中心・回転は
+    外側と共有、指数は "exp_in" で別にでき、既定は外側の exp と同じ)。
+      r_in <= 0        : 穴なし (円盤の層。底の層をこれにすると底が付く)
+      0 < r_in < r     : 穴つき (筒・リング)
+      r_in >= r        : 外壁と内壁の合流として扱う。断面積 0 の
+                         ポリゴンは作れないため、帯の厚みが
+                         1.2 × 線幅になるよう r_in をクランプする。
+                         オフセット後の2ループがほぼ重なり、実質
+                         1本の壁としてつながる (警告を1回出す)
+    """
     z_max = float(spec["z_max"])
     count = max(1, round(z_max / s.layer_height))
     layers = []
+    warned_pinch = False
     for i in range(count):
         z = s.first_layer_height + i * s.layer_height
         t = z / z_max if z_max else 0.0
@@ -81,7 +93,25 @@ def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
         # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
         r = max(r, 0.3)
         pts = base.superellipse_points(r, r, exp, rot, n)
-        layers.append({"points": [(x + cx, y + cy) for x, y in pts]})
+        layer = {"points": [(x + cx, y + cy) for x, y in pts]}
+        if "r_in" in spec:
+            r_in = ost._eval_expr(spec["r_in"], z, t)
+            if r_in > 0:
+                # 合流 (r_in >= r) と、帯が薄すぎてオフセットが潰れる
+                # 場合をまとめて、厚みの下限でクランプする
+                r_in_max = r - 1.2 * s.line_width
+                if r_in > r_in_max:
+                    if not warned_pinch:
+                        print("warning: r_in が r に近い/超える層があるため、"
+                              "帯の厚みを 1.2×線幅にクランプしました "
+                              "(外壁と内壁が合流する層として扱います)")
+                        warned_pinch = True
+                    r_in = r_in_max
+                if r_in > 0:
+                    exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t)
+                    hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
+                    layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
+        layers.append(layer)
     return layers
 
 
@@ -246,7 +276,11 @@ def main(argv=None) -> int:
 
     data = json.loads(args.input.read_text(encoding="utf-8"))
     itype = detect_type(data)
-    mode = args.mode or ("layered" if itype == "layers" else "spiral")
+    # r_in (穴) がある revolve は spiral では扱えないため、方式が
+    # 未指定なら layered を既定にする
+    mode = args.mode or ("layered" if itype == "layers"
+                         or (itype == "revolve" and isinstance(data, dict)
+                             and data.get("r_in")) else "spiral")
     if mode == "layered" and itype in ("points", "strand"):
         print(f"error: {itype} 入力は断面を持たないため layered では出せません"
               f" (spiral を使ってください)", file=sys.stderr)
@@ -270,6 +304,9 @@ def main(argv=None) -> int:
             layers = base.load_layers(args.input)
             raw, thicknesses, meta = spiralize_layers(layers, s, pitch)
         else:  # revolve / strand / curve は onestroke 側の param として読む
+            if itype == "revolve" and isinstance(data, dict) and data.get("r_in"):
+                print("warning: r_in (穴) は spiral では扱えないため無視されます。"
+                      "穴つきにするには layered を使ってください")
             raw, thicknesses, meta = ost.load_param(
                 args.input, s, pitch, base=not args.no_base)
         if args.absolute:

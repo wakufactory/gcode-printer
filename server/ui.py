@@ -189,9 +189,11 @@ const FIELDS = {
     nums: [["z_max", "高さ z_max (mm)", 30]],
     texts: [["r", "r 式 (必須)", "12 + 3*sin(t*pi)"],
             ["exp", "exp 式 (2=円, 大きいほど角ばる)", "2"],
+            ["r_in", "r_in 式 (内側の半径, 空欄=穴なし・積層型のみ)", ""],
+            ["exp_in", "exp_in 式 (内側, 空欄=exp と同じ)", ""],
             ["rot", "rot 式 (回転, 度)", "0"],
             ["cx", "cx 式", "0"], ["cy", "cy 式", "0"]],
-    hint: "式の変数: z = 高さ(mm), t = z/z_max (0..1)。sin/cos/pi 等の math 関数が使えます。"
+    hint: "式の変数: z = 高さ(mm), t = z/z_max (0..1)。sin/cos/pi 等の math 関数が使えます。r_in を入れると穴つき断面になります (積層型のみ。r_in<=0 の層は穴なし、r_in が r 以上になる層は外壁と内壁の合流として扱います)。"
   },
   strand: {
     nums: [["z_max", "高さ z_max (mm)", 15]],
@@ -311,6 +313,7 @@ const SAMPLES = {
   "竹 (curve)": { type: "curve", turns: 150,
     x: "(11 + 1.9*sin(2*pi*h/12))*cos(theta)", y: "(11 + 1.9*sin(2*pi*h/12))*sin(theta)" },
   "コップ (revolve)": { type: "revolve", z_max: 30, r: "12 + 3*sin(t*pi)", exp: "2", rot: "0", cx: "0", cy: "0" },
+  "パイプ (revolve・穴つき)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8", rot: "0", cx: "0", cy: "0" },
   "ねじれ柱 (revolve)": { type: "revolve", z_max: 25, r: "13", exp: "4", rot: "90*t", cx: "0", cy: "0" },
   "らせん (strand)": { type: "strand", z_max: 15, x: "13*cos(2*pi*z/3)", y: "13*sin(2*pi*z/3)" },
   "らせん点列 (points)": helixPoints(),
