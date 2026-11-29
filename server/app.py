@@ -124,12 +124,12 @@ def run_generate(model: dict, options: dict, name: str,
         cmd += ["--no-base"]
     if options.get("walls"):
         cmd += ["--walls", str(int(options["walls"]))]
-    if options.get("infill") in ("none", "solid", "disk", "mesh"):
+    if options.get("infill") in ("none", "solid", "disk"):
         cmd += ["--infill", str(options["infill"])]
     if options.get("brim") not in (None, "", 0, 0.0):
         cmd += ["--brim", str(float(options["brim"]))]
-    if options.get("mesh_mm") not in (None, ""):
-        cmd += ["--mesh-mm", str(float(options["mesh_mm"]))]
+    if options.get("base_grid") not in (None, "", 0, 0.0):
+        cmd += ["--base-grid", str(float(options["base_grid"]))]
     if options.get("seam") in ("back", "corner"):
         cmd += ["--seam", str(options["seam"])]
 
