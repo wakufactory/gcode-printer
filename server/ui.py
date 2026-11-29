@@ -188,7 +188,8 @@ let jsonDirty = false;
 
 const FIELDS = {
   revolve: {
-    nums: [["z_max", "高さ z_max (mm)", 30]],
+    nums: [["z_max", "高さ z_max (mm)", 30],
+           ["seg", "円周分割数 seg", 128]],
     texts: [["r", "r 式 (必須)", "12 + 3*sin(t*pi)"],
             ["exp", "exp 式 (2=円, 大きいほど角ばる)", "2"],
             ["r_in", "r_in 式 (内側の半径, 空欄=穴なし・積層型のみ)", ""],

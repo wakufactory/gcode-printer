@@ -68,6 +68,9 @@ def detect_type(data) -> str:
 def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
     """回転体パラメータ → 層ごとの断面ポリゴン列 (layered 用)。
 
+    円周方向の分割数は spec の "seg" で変更できる (既定 128、
+    外側・穴とも同じ分割数)。
+
     任意の "r_in" 式を与えると内側の穴つき断面になる (中心・回転は
     外側と共有、指数は "exp_in" で別にでき、既定は外側の exp と同じ)。
       r_in <= 0        : 穴なし (円盤の層。底の層をこれにすると底が付く)
@@ -79,6 +82,7 @@ def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
                          1本の壁としてつながる (警告を1回出す)
     """
     z_max = float(spec["z_max"])
+    n = int(float(spec.get("seg") or n))
     count = max(1, round(z_max / s.layer_height))
     layers = []
     warned_pinch = False
