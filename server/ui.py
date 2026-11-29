@@ -435,18 +435,37 @@ function stateLabel(st) {
   return base + ": " + name;
 }
 
-// 残り時間の粗い予想。開始時刻 (gcode_start_time) からの経過と
-// 層の進み具合を比例配分するだけの簡易計算で、準備工程や
-// 一時停止の時間も経過に含まれるので目安として出す
+// 残り時間の粗い予想。第一候補はプリンタの開始時刻
+// (gcode_start_time) からの経過と層の進み具合の比例配分。
+// ただし開始時刻が取れない・プリンタの時計がずれていて
+// 計算が破綻する場合は、この画面で観測した層の進み具合
+// (最初にこのジョブを見た時刻と層 → 現在) から見積もる
+let etaTrack = { key: null, t0: 0, layer0: 0 };
+function updateEtaTrack(st) {
+  const key = (st.subtask_name || "") + "|" + (st.total_layer_num || "");
+  if (etaTrack.key !== key) {
+    etaTrack = { key, t0: Date.now(), layer0: Number(st.layer_num) || 0 };
+  }
+}
 function etaText(st) {
   if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
   const total = Number(st.total_layer_num), cur = Number(st.layer_num);
+  if (!total || !cur || cur >= total) return "";
+  const now = Date.now();
+  let remain = null;
   const start = Number(st.gcode_start_time);
-  if (!total || !cur || !start) return "";
-  const elapsed = Date.now() / 1000 - start;
-  if (elapsed <= 0) return "";
-  const remain = elapsed * (total - cur) / cur;
-  if (remain <= 0) return "";
+  if (start) {
+    const elapsed = now / 1000 - start;
+    // 開始が過去72時間以内でないと時計ずれとして信用しない
+    if (elapsed > 0 && elapsed < 72 * 3600) {
+      remain = elapsed * (total - cur) / cur;
+    }
+  }
+  if (remain == null && etaTrack.t0 && cur > etaTrack.layer0) {
+    const perLayer = (now - etaTrack.t0) / 1000 / (cur - etaTrack.layer0);
+    remain = perLayer * (total - cur);
+  }
+  if (remain == null || remain <= 0) return "";
   const m = Math.max(1, Math.round(remain / 60));
   const txt = m < 60 ? (m + "分")
     : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
@@ -477,6 +496,7 @@ async function refreshStatus() {
     }
     const s = await api("/api/printer/status");
     const st = s.status;
+    updateEtaTrack(st);
     // 進捗はレイヤー数ベースのみ (プリンタ側の進捗%はファイル内の
     // 時間見積もり基準で実態と合わないので出さない)。残り時間は
     // 開始時刻と層の進み具合からの粗い予想を添える
