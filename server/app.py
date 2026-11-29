@@ -57,27 +57,6 @@ def camera_target() -> tuple[str, str] | None:
     return host, code
 
 
-# ジョブ開始時刻のサーバー側記録。A1 系のレポートには
-# gcode_start_time が含まれない (実機で確認済み) ので、残り時間
-# 予想の材料として、状態取得のたびに「このジョブを最初に見た
-# 時刻と層」を覚えておく。サーバー再起動でリセットされる
-_JOB_SEEN: dict = {"key": None, "t0": 0.0, "layer0": 0}
-
-
-def augment_job_start(status: dict) -> None:
-    if status.get("gcode_state") in ("PREPARE", "RUNNING", "PAUSE"):
-        key = (f"{status.get('subtask_name', '')}|"
-               f"{status.get('total_layer_num', '')}")
-        cur = status.get("layer_num") or 0
-        # 新しいジョブ (キー変化) か、層が巻き戻っていたら記録し直す
-        if _JOB_SEEN["key"] != key or cur < _JOB_SEEN["layer0"]:
-            _JOB_SEEN.update(key=key, t0=time.time(), layer0=cur)
-        status["job_start_server"] = _JOB_SEEN["t0"]
-        status["job_start_layer"] = _JOB_SEEN["layer0"]
-    else:
-        _JOB_SEEN["key"] = None
-
-
 def load_cfg() -> dict:
     return snd.load_config()
 
@@ -393,9 +372,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "template": default_template_name()})
                 return
             if path == "/api/printer/status":
-                st = snd.status(load_cfg())
-                augment_job_start(st)
-                self.send_json({"ok": True, "status": st})
+                self.send_json({"ok": True, "status": snd.status(load_cfg())})
                 return
             if path == "/api/camera/state":
                 tgt = camera_target()

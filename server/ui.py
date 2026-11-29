@@ -435,44 +435,25 @@ function stateLabel(st) {
   return base + ": " + name;
 }
 
-// 残り時間の粗い予想。第一候補はプリンタの開始時刻
-// (gcode_start_time) からの経過と層の進み具合の比例配分。
-// A1 系は開始時刻を報告しないので、通常はサーバーが記録した
-// 「ジョブを最初に見た時刻と層」からの見積もりに落ちる。
-// それも無い場合はこの画面で観測した層の進みから見積もる
-let etaTrack = { key: null, t0: 0, layer0: 0 };
-function updateEtaTrack(st) {
-  const key = (st.subtask_name || "") + "|" + (st.total_layer_num || "");
-  if (etaTrack.key !== key) {
-    etaTrack = { key, t0: Date.now(), layer0: Number(st.layer_num) || 0 };
-  }
-}
+// 残り時間の粗い予想。この UI から印刷を開始した時刻を
+// localStorage に覚えておき、そこからの経過と層の進み具合を
+// 比例配分するだけの簡易計算 (準備工程や一時停止の時間も
+// 経過に含まれる目安)。Studio 等から始めた印刷では出ない
+let printStart = null;
+try {
+  printStart = JSON.parse(localStorage.getItem("gpPrintStart") || "null");
+} catch (e) { printStart = null; }
 function etaText(st) {
   if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
   const total = Number(st.total_layer_num), cur = Number(st.layer_num);
   if (!total || !cur || cur >= total) return "";
-  const now = Date.now();
-  let remain = null;
-  const start = Number(st.gcode_start_time);
-  if (start) {
-    const elapsed = now / 1000 - start;
-    // 開始が過去72時間以内でないと時計ずれとして信用しない
-    if (elapsed > 0 && elapsed < 72 * 3600) {
-      remain = elapsed * (total - cur) / cur;
-    }
-  }
-  if (remain == null) {
-    // サーバーが記録した「このジョブを最初に見た時刻と層」から
-    const t0 = Number(st.job_start_server), l0 = Number(st.job_start_layer) || 0;
-    if (t0 && cur > l0) {
-      remain = (now / 1000 - t0) / (cur - l0) * (total - cur);
-    }
-  }
-  if (remain == null && etaTrack.t0 && cur > etaTrack.layer0) {
-    const perLayer = (now - etaTrack.t0) / 1000 / (cur - etaTrack.layer0);
-    remain = perLayer * (total - cur);
-  }
-  if (remain == null || remain <= 0) return "";
+  if (!printStart || !printStart.t) return "";
+  // 別のジョブの開始時刻で計算しない
+  if (st.subtask_name && printStart.name && st.subtask_name !== printStart.name) return "";
+  const elapsed = (Date.now() - printStart.t) / 1000;
+  if (elapsed <= 0 || elapsed > 12 * 3600) return "";
+  const remain = elapsed * (total - cur) / cur;
+  if (remain <= 0) return "";
   const m = Math.max(1, Math.round(remain / 60));
   const txt = m < 60 ? (m + "分")
     : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
@@ -503,7 +484,6 @@ async function refreshStatus() {
     }
     const s = await api("/api/printer/status");
     const st = s.status;
-    updateEtaTrack(st);
     // 進捗はレイヤー数ベースのみ (プリンタ側の進捗%はファイル内の
     // 時間見積もり基準で実態と合わないので出さない)。残り時間は
     // 開始時刻と層の進み具合からの粗い予想を添える
@@ -604,7 +584,14 @@ async function send(kind) {
         options: { bed_levelling: $("calBed").checked, flow_cali: $("calFlow").checked,
                    vibration_cali: $("calVib").checked, timelapse: $("calTimelapse").checked } });
     log(JSON.stringify(data.result, null, 2));
-    if (kind === "print" && !dry) setTimeout(refreshStatus, 3000);
+    if (kind === "print" && !dry) {
+      // 残り時間予想の起点として開始時刻を覚える
+      printStart = { t: Date.now(), name: currentJob.name };
+      try {
+        localStorage.setItem("gpPrintStart", JSON.stringify(printStart));
+      } catch (e) { /* 保存できなくても表示は続ける */ }
+      setTimeout(refreshStatus, 3000);
+    }
   } catch (e) { log("送信エラー: " + e.message); }
 }
 $("uploadBtn").addEventListener("click", () => send("upload"));
