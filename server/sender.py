@@ -278,7 +278,10 @@ def status(cfg: dict, collect_seconds: float = 4.0) -> dict:
         client.disconnect()
     keys = ("gcode_state", "mc_percent", "mc_remaining_time", "layer_num",
             "total_layer_num", "nozzle_temper", "bed_temper", "subtask_name",
-            "gcode_file", "print_error", "wifi_signal", "lights_report")
+            "gcode_file", "print_error", "wifi_signal", "lights_report",
+            # stg_cur = 実行中ステージ (レベリング・校正・加熱など。
+            # -1 はステージなし)。UI 側で名前を引いて表示する
+            "stg_cur", "stg", "mc_print_stage", "mc_print_sub_stage")
     return {k: state.get(k) for k in keys if k in state} | {"raw_ok": bool(state)}
 
 
