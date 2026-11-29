@@ -150,6 +150,7 @@ path.json (プレビュー用パスのキャッシュ) / meta.json が残りま�
 ```
 gcode_printer_mac/
 ├─ README.md            このファイル
+├─ INTERNALS.md         内部動作ドキュメント (開発者向け: ファイルと役割、G-code生成アルゴリズム)
 ├─ start.command        macOS ダブルクリック起動
 ├─ start.sh             起動スクリプト (shapely 自動導入つき)
 ├─ config.json          プリンタ設定 (要編集)
