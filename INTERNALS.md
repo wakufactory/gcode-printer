@@ -48,19 +48,21 @@ server/app.py   生成をサブプロセスで実行し、検査とプレビュ�
 | ファイル | 役割 |
 |---|---|
 | `README.md` | 利用者向け。セットアップ、使い方、トラブルシュート |
+| `MODEL_DSL.md` | モデルソース言語の文法仕様 (利用者向け) |
 | `INTERNALS.md` | 本書。内部アルゴリズムと設計判断 |
 | `start.sh` | 起動。`shapely` が import できなければ `.venv` を作って入れ、その Python で `server/app.py` を exec する |
 | `start.command` | macOS 用。`start.sh` を呼ぶだけの薄いラッパー |
 | `config.json` | プリンタ接続情報（IP / シリアル / アクセスコード）と送信時既定値。`.gitignore` 対象で GitHub には上げない |
 | `config.example.json` | `config.json` の雛形（プレースホルダのみ） |
 | `templates/*.gcode.3mf` | wrap 用テンプレート。Studio でスライスしたダミー。UI がフォルダ走査で自動列挙する |
-| `work/<日時>_<ジョブ名>/` | 生成物置き場（gitignore 対象）。`input.json` / `<名前>.gcode.3mf` / `path.json` / `meta.json` が残る |
+| `work/<日時>_<ジョブ名>/` | 生成物置き場（gitignore 対象）。`input.json` / `input.gmodel` (DSL のとき) / `<名前>.gcode.3mf` / `path.json` / `meta.json` が残る |
 
 ### engine/ — G-code 生成（本書の中心）
 
 | ファイル | 行数規模 | 役割 |
 |---|---|---|
 | `gcode_model.py` | 約350 | 統合フロントエンド。入力判別、形式変換（revolve→layers、curve→layers、layers→spiral）、速度/流量オプションの解釈、出力の振り分け。エンジン本体は持たない |
+| `model_dsl.py` | 約520 | モデルソース言語 (DSL) → JSON 変換器。行指向パーサで変数・式マクロ・ブロックマクロを展開し、エンジンが読む model dict と print オプション dict を返す。文法は `MODEL_DSL.md`。エンジン側は JSON のまま |
 | `contour_to_gcode.py` | 約830 | 積層型エンジン＋共通基盤。`Settings`、CONFIG_BLOCK 解析、輪郭オフセット、ハッチング、本体組み立て、テンプレート分割、終了Z引き上げ、.3mf wrap。単体 CLI としても動く |
 | `onestroke_gcode.py` | 約840 | スパイラル一筆書きエンジン。点列→本体変換、parametric 入力（strand / tube / curve）のサンプリング、土台リング、ピッチランプ、テクスチャ、斜面適応減速。単体 CLI としても動く |
 
@@ -73,7 +75,7 @@ server/app.py   生成をサブプロセスで実行し、検査とプレビュ�
 | ファイル | 役割 |
 |---|---|
 | `app.py` | 標準ライブラリのみの HTTP サーバー。UI 配信、生成 API、終了Zチェック、プレビュー用パス抽出、カメラ中継の窓口 |
-| `ui.py` | ブラウザ UI 全体を 1 つの HTML 文字列（`UI_HTML`）として保持。タイプ別フォーム、サンプル、three.js プレビュー、送信パネル |
+| `ui.py` | ブラウザ UI 全体を 1 つの HTML 文字列（`UI_HTML`）として保持。モデルソースのテキストエディタ、サンプル、three.js プレビュー、送信パネル |
 | `sender.py` | プリンタ送信。FTPS（990）アップロード、MQTT（8883）での開始/中止/状態/ライト。単体 CLI にもなる |
 | `mqtt_min.py` | 標準ライブラリだけで書いた最小 MQTT クライアントと、状態レポートの収集・マージ |
 | `camera.py` | A1/P1 カメラ（TCP 6000）のクライアントと、最新フレームを保持するバックグラウンドポンプ |
@@ -608,8 +610,12 @@ Z +10 リフトと提示位置への移動）。ベッドレベリング等を�
 
 - 生成は `engine/gcode_model.py` を**サブプロセス**で呼び、
   常に `--wrap` で UI 選択のテンプレートを使う。タイムアウト
-  180 秒。フォームに項目のない JSON キーは UI 側が
-  `extraKeys` として保持し、モデル JSON にそのまま残す
+  180 秒
+- UI からはモデルソースのテキストが `source` で届く。
+  `model_dsl.parse_source()` が、先頭が `{` / `[` なら JSON として、
+  そうでなければ DSL として読み、(model, options) に変換する。
+  文法エラーは行番号つきで UI の生成ログに返す。元のソースは
+  ジョブフォルダに `input.gmodel` として残す
 - `check_tail_z()`: 生成ファイル全体をシミュレーションする
   独立した検査。絶対/相対 XYZ と絶対/相対 E を追いながら
   「本体（最後の押し出しまで）の最高 Z と XY 範囲」を求め、

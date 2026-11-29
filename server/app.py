@@ -4,7 +4,7 @@
 標準ライブラリのみで動作する (生成エンジン側で shapely が必要)。
 
   GET  /                        ブラウザ UI
-  POST /api/generate            JSON + オプション → .gcode.3mf 生成
+  POST /api/generate            モデルソース (DSL / JSON) → .gcode.3mf 生成
   GET  /api/jobs/<id>/file      生成ファイルのダウンロード
   GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間)
   POST /api/jobs/<id>/upload    プリンタへアップロードのみ (FTPS)
@@ -40,8 +40,13 @@ TEMPLATE_DIR = ROOT / "templates"
 DEFAULT_TEMPLATE = "PETG_lowhplate.gcode.3mf"
 WORK = ROOT / "work"
 sys.path.insert(0, str(ROOT / "server"))
+sys.path.insert(0, str(ENGINE))
 import camera as cam  # noqa: E402
 import sender as snd  # noqa: E402
+try:
+    import model_dsl  # noqa: E402
+except Exception:  # noqa: BLE001  (shapely 未導入など。生成時のみ必要)
+    model_dsl = None
 from ui import UI_HTML  # noqa: E402
 
 JOBS: dict[str, dict] = {}
@@ -94,7 +99,7 @@ def job_dir(job_id: str) -> Path:
 
 
 def run_generate(model: dict, options: dict, name: str,
-                 template_name=None) -> dict:
+                 template_name=None, source_text: str | None = None) -> dict:
     tpl = resolve_template(template_name)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "model"
@@ -104,6 +109,8 @@ def run_generate(model: dict, options: dict, name: str,
     inp = d / "input.json"
     out = d / f"{slug}.gcode.3mf"
     inp.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+    if source_text is not None:
+        (d / "input.gmodel").write_text(source_text, encoding="utf-8")
 
     cmd = [sys.executable, str(ENGINE / "gcode_model.py"), str(inp),
            "--output", str(out), "--wrap", str(tpl)]
@@ -475,12 +482,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, "result": result})
                 return
             if path == "/api/generate":
-                model = body.get("model")
-                if not isinstance(model, (dict, list)):
-                    return self.fail("model (JSON) が必要です")
-                job = run_generate(model, body.get("options") or {},
-                                   str(body.get("name") or "model"),
-                                   body.get("template"))
+                source = body.get("source")
+                if isinstance(source, str) and source.strip():
+                    if model_dsl is None:
+                        return self.fail("DSL 変換器を読み込めませんでした"
+                                         " (shapely が必要です)")
+                    try:
+                        model, options = model_dsl.parse_source(source)
+                    except Exception as e:  # noqa: BLE001 (文法エラーを行番号つきで返す)
+                        return self.fail(f"モデルソースのエラー: {e}")
+                    job = run_generate(model, options,
+                                       str(body.get("name") or "model"),
+                                       body.get("template"),
+                                       source_text=source)
+                else:
+                    model = body.get("model")
+                    if not isinstance(model, (dict, list)):
+                        return self.fail("source (モデルソース) が必要です")
+                    job = run_generate(model, body.get("options") or {},
+                                       str(body.get("name") or "model"),
+                                       body.get("template"))
                 self.send_json({"ok": True, "job": public_job(job)})
                 return
             m = re.fullmatch(r"/api/jobs/([^/]+)/(upload|print)", path)

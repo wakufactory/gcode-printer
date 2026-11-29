@@ -71,63 +71,23 @@ UI_HTML = r"""<!DOCTYPE html>
     <input type="text" id="jobName" value="model1">
 
     <label>サンプル</label>
-    <select id="sampleSel"><option value="">(選ぶとフォームに入ります)</option></select>
+    <select id="sampleSel"><option value="">(選ぶとソースに入ります)</option></select>
 
-    <label>タイプ</label>
-    <select id="typeSel">
-      <option value="revolve">回転体 (revolve)</option>
-      <option value="curve">curve (層レベルの閉曲線)</option>
-      <option value="strand">strand (1本の上昇曲線)</option>
-      <option value="points">points (3D点列)</option>
-      <option value="layers">layers (層ごとの輪郭)</option>
-    </select>
-
-    <div id="formArea"></div>
+    <label>モデルソース</label>
+    <textarea id="srcArea" rows="24" spellcheck="false" style="font-family: ui-monospace, Menlo, monospace; font-size: 12px"></textarea>
+    <div class="hint">変数・式マクロ・ブロックマクロが使える小さな言語です。生成オプションは print: ブロックに書きます。文法はリポジトリの MODEL_DSL.md を参照。旧形式の JSON を貼っても読み込めます (モデル部分のみ)。</div>
 
     <fieldset>
-      <legend>生成オプション</legend>
+      <legend>テンプレート</legend>
       <label>テンプレート (サーバーの templates/ フォルダ内)</label>
       <select id="optTemplate"></select>
-      <div class="hint">Studio でスライスした .gcode.3mf を templates/ フォルダに入れると、ここで選べるようになります。</div>
-      <label>方式</label>
-      <select id="optMode">
-        <option value="">自動 (タイプの自然な方式)</option>
-        <option value="spiral">スパイラル一筆書き</option>
-        <option value="layered">積層型</option>
-      </select>
-      <label>ピッチ mm (空欄=層高 0.2)</label>
-      <input type="number" id="optPitch" step="0.05" min="0.05" placeholder="0.2">
-      <label>速度倍率</label>
-      <input type="number" id="optSpeed" step="0.1" min="0.1" value="1">
-      <label>斜面適応減速 (最小倍率, 空欄=なし)</label>
-      <input type="number" id="optSlope" step="0.1" min="0.1" placeholder="">
-      <label>流量倍率</label>
-      <input type="number" id="optFlow" step="0.05" min="0.5" value="1">
-      <label>終端フェード mm</label>
-      <input type="number" id="optFade" step="1" min="0" value="10">
-      <label class="chk"><input type="checkbox" id="optNoBase"> 土台リングを付けない</label>
-      <label>壁の周数 (積層型)</label>
-      <input type="number" id="optWalls" step="1" min="1" value="1">
-      <label>インフィル (積層型)</label>
-      <select id="optInfill"><option value="none">なし</option><option value="solid">solid (全層)</option><option value="disk">円盤層だけ (底用)</option></select>
-      <label>ブリム幅 mm (積層型・初層のみ)</label>
-      <input type="number" id="optBrim" step="0.5" min="0" value="0">
-      <label>土台格子間隔 mm (0でなし・初めの2層)</label>
-      <input type="number" id="optGrid" step="0.5" min="0" value="0">
-      <label>シーム位置 (積層型)</label>
-      <select id="optSeam"><option value="back">背面 (-Y方向)</option><option value="corner">左下の角</option></select>
+      <div class="hint">Studio でスライスした .gcode.3mf を templates/ フォルダに入れると、ここで選べるようになります。線幅や層高などの設定はテンプレートから読みます。</div>
     </fieldset>
 
-    <details style="margin-top:12px">
-      <summary class="hint">上級者向け: JSON を直接編集</summary>
-      <textarea id="jsonArea" rows="10" spellcheck="false"></textarea>
-      <div class="hint">フォームを編集すると JSON は自動同期します。JSON を書き換えた場合はそちらが優先されます。</div>
-    </details>
-
     <div class="row" style="margin-top:10px">
-      <button id="saveJsonBtn" type="button">モデルJSONを保存</button>
-      <button id="loadJsonBtn" type="button">モデルJSONを読み込む</button>
-      <input type="file" id="loadJsonFile" accept=".json,application/json" style="display:none">
+      <button id="saveSrcBtn" type="button">ソースを保存</button>
+      <button id="loadSrcBtn" type="button">ソースを読み込む</button>
+      <input type="file" id="loadSrcFile" accept=".gmodel,.txt,.json,text/plain,application/json" style="display:none">
     </div>
   </section>
 
@@ -186,145 +146,92 @@ UI_HTML = r"""<!DOCTYPE html>
 "use strict";
 const $ = id => document.getElementById(id);
 let currentJob = null;
-let jsonDirty = false;
-
-const FIELDS = {
-  revolve: {
-    nums: [["z_max", "高さ z_max (mm)", 30],
-           ["seg", "円周分割数 seg", 128]],
-    texts: [["r", "r 式 (必須)", "12 + 3*sin(t*pi)"],
-            ["exp", "exp 式 (2=円, 大きいほど角ばる)", "2"],
-            ["r_in", "r_in 式 (内側の半径, 空欄=穴なし・積層型のみ)", ""],
-            ["exp_in", "exp_in 式 (内側, 空欄=exp と同じ)", ""],
-            ["rot", "rot 式 (回転, 度)", "0"],
-            ["cx", "cx 式", "0"], ["cy", "cy 式", "0"]],
-    hint: "式の変数: z = 高さ(mm), t = z/z_max (0..1)。sin/cos/pi 等の math 関数が使えます。r_in を入れると穴つき断面になります (積層型のみ。r_in<=0 の層は穴なし、r_in が r 以上になる層は外壁と内壁の合流として扱います)。"
-  },
-  strand: {
-    nums: [["z_max", "高さ z_max (mm)", 15]],
-    texts: [["x", "x 式", "13*cos(2*pi*z/3)"], ["y", "y 式", "13*sin(2*pi*z/3)"]],
-    hint: "式の変数: z = 高さ(mm), t = z/z_max。z とともに進む1本の曲線がパスになります。"
-  },
-  curve: {
-    nums: [["turns", "周回数 turns (1周=1層レベル)", 150]],
-    texts: [["x", "x 式", "(11 + 1.9*sin(2*pi*h/12))*cos(theta)"],
-            ["y", "y 式", "(11 + 1.9*sin(2*pi*h/12))*sin(theta)"]],
-    hint: "式の変数: z = 層レベル, theta = 周方向の角度, h = 高さ(mm), t = 進行度。層レベル z の閉曲線が1周分になります。"
-  },
-  points: { area: ["points", "点列 (1行に1点: x, y, z)", ""], hint: "3D点列そのものが一筆書きパスになります。" },
-  layers: { area: ["layers", "輪郭 (1行に1層: x,y x,y x,y ...)", ""], hint: "層ごとの閉輪郭です。穴は layers の JSON 直編集でのみ指定できます。" }
-};
-
-// フォームが管理しないキー (seg_len など) は、読み込んだ JSON から
-// 引き継いで生成時に落とさないようにする
-const MANAGED_KEYS = new Set(["type", "points", "layers"]);
-Object.values(FIELDS).forEach(d => {
-  (d.nums || []).forEach(([k]) => MANAGED_KEYS.add(k));
-  (d.texts || []).forEach(([k]) => MANAGED_KEYS.add(k));
-  if (d.area) MANAGED_KEYS.add(d.area[0]);
-});
-let extraKeys = {};
-
-function buildForm(type) {
-  const def = FIELDS[type];
-  const area = $("formArea");
-  area.innerHTML = "";
-  (def.nums || []).forEach(([key, label, val]) => {
-    const l = document.createElement("label"); l.textContent = label; area.appendChild(l);
-    const i = document.createElement("input"); i.type = "number"; i.step = "any";
-    i.id = "f_" + key; i.value = val; area.appendChild(i);
-  });
-  (def.texts || []).forEach(([key, label, val]) => {
-    const l = document.createElement("label"); l.textContent = label; area.appendChild(l);
-    const t = document.createElement("textarea"); t.rows = 2; t.id = "f_" + key;
-    t.value = val; t.spellcheck = false; area.appendChild(t);
-  });
-  if (def.area) {
-    const [key, label, val] = def.area;
-    const l = document.createElement("label"); l.textContent = label; area.appendChild(l);
-    const t = document.createElement("textarea"); t.rows = 10; t.id = "f_" + key;
-    t.value = val; t.spellcheck = false; area.appendChild(t);
-  }
-  const h = document.createElement("div"); h.className = "hint"; h.textContent = def.hint; area.appendChild(h);
-  area.querySelectorAll("input,textarea").forEach(el => el.addEventListener("input", syncJsonFromForm));
-}
-
-function formToModel() {
-  const type = $("typeSel").value;
-  const def = FIELDS[type];
-  const obj = { ...extraKeys, type };
-  (def.nums || []).forEach(([key]) => { obj[key] = parseFloat($("f_" + key).value); });
-  (def.texts || []).forEach(([key]) => {
-    const v = $("f_" + key).value.trim();
-    if (v) obj[key] = v;
-  });
-  if (type === "points") {
-    obj.points = $("f_points").value.trim().split("\n").filter(s => s.trim())
-      .map(s => s.split(",").map(Number));
-  }
-  if (type === "layers") {
-    obj.layers = $("f_layers").value.trim().split("\n").filter(s => s.trim())
-      .map(line => ({ points: line.trim().split(/\s+/).map(p => p.split(",").map(Number)) }));
-  }
-  return obj;
-}
-
-function fillForm(model) {
-  extraKeys = {};
-  Object.entries(model).forEach(([k, v]) => {
-    if (!MANAGED_KEYS.has(k)) extraKeys[k] = v;
-  });
-  const type = model.type || (model.r !== undefined ? "revolve"
-    : model.turns !== undefined ? "curve"
-    : model.points ? "points" : model.layers ? "layers" : "strand");
-  $("typeSel").value = type;
-  buildForm(type);
-  const def = FIELDS[type];
-  (def.nums || []).forEach(([key]) => { if (model[key] !== undefined) $("f_" + key).value = model[key]; });
-  (def.texts || []).forEach(([key]) => { if (model[key] !== undefined) $("f_" + key).value = model[key]; });
-  if (type === "points" && model.points)
-    $("f_points").value = model.points.map(p => p.join(", ")).join("\n");
-  if (type === "layers" && model.layers)
-    $("f_layers").value = model.layers.map(l => l.points.map(p => p.join(",")).join(" ")).join("\n");
-  syncJsonFromForm();
-}
-
-function syncJsonFromForm() {
-  jsonDirty = false;
-  try { $("jsonArea").value = JSON.stringify(formToModel(), null, 2); } catch (e) {}
-}
-
-function helixPoints() {
-  const pts = [];
+function helixPointsText() {
+  const lines = ["points:"];
   for (let i = 0; i <= 220; i++) {
     const u = i / 220, a = 2 * Math.PI * 5 * u;
-    pts.push([13 * Math.cos(a), 13 * Math.sin(a), 15 * u]);
+    lines.push("  " + (13 * Math.cos(a)).toFixed(3) + ", " +
+               (13 * Math.sin(a)).toFixed(3) + ", " + (15 * u).toFixed(3));
   }
-  return { type: "points", points: pts };
+  return lines.join("\n");
 }
-function twistLayers() {
-  const layers = [];
+function twistLayersText() {
+  const lines = ["layers:"];
   for (let i = 0; i < 25; i++) {
-    const rot = (90 * i / 24) * Math.PI / 180, pts = [];
+    const rot = 90 * i / 24 * Math.PI / 180, pts = [];
     for (let k = 0; k < 4; k++) {
       const a = rot + k * Math.PI / 2 + Math.PI / 4;
-      pts.push([11 * Math.SQRT2 * Math.cos(a), 11 * Math.SQRT2 * Math.sin(a)]);
+      pts.push((11 * Math.SQRT2 * Math.cos(a)).toFixed(2) + ", " +
+               (11 * Math.SQRT2 * Math.sin(a)).toFixed(2));
     }
-    layers.push({ points: pts });
+    lines.push("  poly(" + pts.join("; ") + ")");
   }
-  return { type: "layers", layers };
+  return lines.join("\n");
 }
 const SAMPLES = {
-  "竹 (curve)": { type: "curve", turns: 150,
-    x: "(11 + 1.9*sin(2*pi*h/12))*cos(theta)", y: "(11 + 1.9*sin(2*pi*h/12))*sin(theta)" },
-  "コップ (revolve)": { type: "revolve", z_max: 30, r: "12 + 3*sin(t*pi)", exp: "2", rot: "0", cx: "0", cy: "0" },
-  "パイプ (revolve・穴つき)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8", rot: "0", cx: "0", cy: "0" },
-  "コップ (revolve・合流底)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "max(8, 12 - z)", rot: "0", cx: "0", cy: "0" },
-  "コップ (revolve・円盤底)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8*min(1, max(0, (z - 1)/0.2))", rot: "0", cx: "0", cy: "0" },
-  "ねじれ柱 (revolve)": { type: "revolve", z_max: 25, r: "13", exp: "4", rot: "90*t", cx: "0", cy: "0" },
-  "らせん (strand)": { type: "strand", z_max: 15, x: "13*cos(2*pi*z/3)", y: "13*sin(2*pi*z/3)" },
-  "らせん点列 (points)": helixPoints(),
-  "ツイストタワー (layers)": twistLayers()
+  "コップ (マクロ版)": [
+    "# 変数とブロックマクロの例",
+    "height = 20",
+    "",
+    "def cup(r, rin, hgt):",
+    "  revolve:",
+    "    z_max: hgt",
+    "    r: r",
+    "    r_in: rin",
+    "",
+    "model: cup(12, 8, height)",
+    "",
+    "print:",
+    "  infill: disk",
+    "  brim: 3"
+  ].join("\n"),
+  "竹 (curve)": [
+    "curve:",
+    "  turns: 150",
+    "  x: (11 + 1.9*sin(2*pi*h/12))*cos(theta)",
+    "  y: (11 + 1.9*sin(2*pi*h/12))*sin(theta)"
+  ].join("\n"),
+  "コップ (revolve)": [
+    "revolve:",
+    "  z_max: 30",
+    "  r: 12 + 3*sin(t*pi)"
+  ].join("\n"),
+  "パイプ (revolve・穴つき)": [
+    "revolve:",
+    "  z_max: 20",
+    "  r: 12",
+    "  r_in: 8"
+  ].join("\n"),
+  "コップ (revolve・合流底)": [
+    "revolve:",
+    "  z_max: 20",
+    "  r: 12",
+    "  r_in: max(8, 12 - z)"
+  ].join("\n"),
+  "コップ (revolve・円盤底)": [
+    "revolve:",
+    "  z_max: 20",
+    "  r: 12",
+    "  r_in: 8*min(1, max(0, (z - 1)/0.2))",
+    "",
+    "print:",
+    "  infill: disk"
+  ].join("\n"),
+  "ねじれ柱 (revolve)": [
+    "revolve:",
+    "  z_max: 25",
+    "  r: 13",
+    "  exp: 4",
+    "  rot: 90*t"
+  ].join("\n"),
+  "らせん (strand)": [
+    "strand:",
+    "  z_max: 15",
+    "  x: 13*cos(2*pi*z/3)",
+    "  y: 13*sin(2*pi*z/3)"
+  ].join("\n"),
+  "らせん点列 (points)": helixPointsText(),
+  "ツイストタワー (layers)": twistLayersText()
 };
 Object.keys(SAMPLES).forEach(name => {
   const o = document.createElement("option"); o.value = name; o.textContent = name;
@@ -332,14 +239,8 @@ Object.keys(SAMPLES).forEach(name => {
 });
 $("sampleSel").addEventListener("change", () => {
   const s = SAMPLES[$("sampleSel").value];
-  if (s) fillForm(JSON.parse(JSON.stringify(s)));
+  if (s) $("srcArea").value = s;
 });
-$("typeSel").addEventListener("change", () => {
-  extraKeys = {};
-  buildForm($("typeSel").value);
-  syncJsonFromForm();
-});
-$("jsonArea").addEventListener("input", () => { jsonDirty = true; });
 
 function logTo(id, msg) {
   const el = $(id);
@@ -516,23 +417,11 @@ async function refreshStatus() {
 $("statusBtn").addEventListener("click", refreshStatus);
 
 $("genBtn").addEventListener("click", async () => {
-  let model;
-  try {
-    model = jsonDirty ? JSON.parse($("jsonArea").value) : formToModel();
-  } catch (e) { logGen("JSON の解析に失敗: " + e.message); return; }
-  const num = id => { const v = $(id).value; return v === "" ? null : parseFloat(v); };
-  const options = {
-    mode: $("optMode").value || null,
-    pitch: num("optPitch"), speed_factor: num("optSpeed"), speed_slope: num("optSlope"),
-    flow_factor: num("optFlow"), fade_mm: num("optFade"),
-    no_base: $("optNoBase").checked, walls: parseInt($("optWalls").value || "1", 10),
-    infill: $("optInfill").value, seam: $("optSeam").value || "back",
-    brim: num("optBrim"), base_grid: num("optGrid")
-  };
   $("genBtn").disabled = true;
   logGen("生成中…");
   try {
-    const data = await api("/api/generate", { model, options, name: $("jobName").value || "model",
+    const data = await api("/api/generate", { source: $("srcArea").value,
+                                              name: $("jobName").value || "model",
                                               template: $("optTemplate").value || null });
     currentJob = data.job;
     (currentJob.warnings || []).forEach(w => logGen("警告: " + w));
@@ -650,35 +539,29 @@ $("camBtn").addEventListener("click", async () => {
   }
 });
 
-$("saveJsonBtn").addEventListener("click", () => {
-  let model;
-  try {
-    model = jsonDirty ? JSON.parse($("jsonArea").value) : formToModel();
-  } catch (e) { logGen("JSON の解析に失敗: " + e.message); return; }
-  const blob = new Blob([JSON.stringify(model, null, 2)], { type: "application/json" });
+$("saveSrcBtn").addEventListener("click", () => {
+  const blob = new Blob([$("srcArea").value], { type: "text/plain" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = ($("jobName").value || "model") + ".json";
+  a.download = ($("jobName").value || "model") + ".gmodel";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  logGen("モデルJSONを保存しました: " + a.download);
+  logGen("ソースを保存しました: " + a.download);
 });
-$("loadJsonBtn").addEventListener("click", () => $("loadJsonFile").click());
-$("loadJsonFile").addEventListener("change", async () => {
-  const f = $("loadJsonFile").files[0];
+$("loadSrcBtn").addEventListener("click", () => $("loadSrcFile").click());
+$("loadSrcFile").addEventListener("change", async () => {
+  const f = $("loadSrcFile").files[0];
   if (!f) return;
   try {
-    const model = JSON.parse(await f.text());
-    fillForm(model);
-    const base = f.name.replace(/\.json$/i, "");
+    $("srcArea").value = await f.text();
+    const base = f.name.replace(/\.(gmodel|txt|json)$/i, "");
     if (base) $("jobName").value = base;
-    logGen("モデルJSONを読み込みました: " + f.name);
-  } catch (e) { logGen("JSON の読み込みに失敗: " + e.message); }
-  $("loadJsonFile").value = "";
+    logGen("ソースを読み込みました: " + f.name);
+  } catch (e) { logGen("ソースの読み込みに失敗: " + e.message); }
+  $("loadSrcFile").value = "";
 });
 
-buildForm("revolve");
-fillForm(SAMPLES["竹 (curve)"]);
+$("srcArea").value = SAMPLES["コップ (マクロ版)"];
 refreshStatus();
 </script>
 
