@@ -272,9 +272,12 @@ class GcodeBuilder:
         self.add(f"G1 {self._e_str()} F{self.s.retract_speed * 60:.0f} ; unretract")
 
 
-# この距離を超えるトラベルではリトラクトして糸引きの橋を防ぐ。
-# 同心ループ間 (線幅 0.42) や合流層のループ間 (約0.08) は対象外
-RETRACT_MIN_TRAVEL_MM = 1.0
+# リトラクトするかは「線幅の何倍のトラベルか」で決める。
+# 同心ループ間 (線幅1つ分) や合流層のループ間 (線幅未満) は
+# 対象外にし、部品を横切るような移動だけを切る。線幅は
+# テンプレートの CONFIG 由来なので、ノズルが変われば
+# (例: 0.2mm ノズル → 線幅 0.22) 閾値も自動で追随する
+RETRACT_MIN_TRAVEL_LW = 2.4
 
 
 def _point_along_loop(loop, dist: float):
@@ -309,6 +312,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
     prev_z = 0.0
     prev_fan: float | None = None
     prev_starts: list[tuple[float, float]] = []
+    retract_min_travel = RETRACT_MIN_TRAVEL_LW * s.line_width
     for i, layer in enumerate(layers):
         if "z" in layer:
             z = float(layer["z"])
@@ -370,7 +374,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                     (x0, y0), (x1, y1) = (x1, y1), (x0, y0)
                 long_travel = (i > 0 and b.cur is not None
                                and math.hypot(x0 - b.cur[0], y0 - b.cur[1])
-                               > RETRACT_MIN_TRAVEL_MM)
+                               > retract_min_travel)
                 if long_travel:
                     b.retract()
                 b.add(f"{hop_cmd} Z{z + s.z_hop:.3f} F{s.travel_speed * 60:.0f}")
@@ -455,7 +459,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                 # 残るだけで害が少ない)
                 long_travel = (i > 0
                                and math.hypot(sx - b.cur[0], sy - b.cur[1])
-                               > RETRACT_MIN_TRAVEL_MM)
+                               > retract_min_travel)
                 if long_travel:
                     b.retract()
                 b.add(f"{hop_cmd} Z{z + s.z_hop:.3f} F{ s.travel_speed * 60:.0f}")
