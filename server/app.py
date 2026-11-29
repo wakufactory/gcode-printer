@@ -124,7 +124,7 @@ def run_generate(model: dict, options: dict, name: str,
         cmd += ["--no-base"]
     if options.get("walls"):
         cmd += ["--walls", str(int(options["walls"]))]
-    if options.get("infill") in ("none", "solid"):
+    if options.get("infill") in ("none", "solid", "disk"):
         cmd += ["--infill", str(options["infill"])]
     if options.get("seam") in ("back", "corner"):
         cmd += ["--seam", str(options["seam"])]

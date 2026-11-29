@@ -109,7 +109,7 @@ UI_HTML = r"""<!DOCTYPE html>
       <label>壁の周数 (積層型)</label>
       <input type="number" id="optWalls" step="1" min="1" value="1">
       <label>インフィル (積層型)</label>
-      <select id="optInfill"><option value="none">なし</option><option value="solid">solid</option></select>
+      <select id="optInfill"><option value="none">なし</option><option value="solid">solid (全層)</option><option value="disk">円盤層だけ (底用)</option></select>
       <label>シーム位置 (積層型)</label>
       <select id="optSeam"><option value="back">背面 (-Y方向)</option><option value="corner">左下の角</option></select>
     </fieldset>
@@ -315,6 +315,7 @@ const SAMPLES = {
   "コップ (revolve)": { type: "revolve", z_max: 30, r: "12 + 3*sin(t*pi)", exp: "2", rot: "0", cx: "0", cy: "0" },
   "パイプ (revolve・穴つき)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8", rot: "0", cx: "0", cy: "0" },
   "コップ (revolve・合流底)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "max(8, 12 - z)", rot: "0", cx: "0", cy: "0" },
+  "コップ (revolve・円盤底)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8*min(1, max(0, (z - 1)/0.2))", rot: "0", cx: "0", cy: "0" },
   "ねじれ柱 (revolve)": { type: "revolve", z_max: 25, r: "13", exp: "4", rot: "90*t", cx: "0", cy: "0" },
   "らせん (strand)": { type: "strand", z_max: 15, x: "13*cos(2*pi*z/3)", y: "13*sin(2*pi*z/3)" },
   "らせん点列 (points)": helixPoints(),

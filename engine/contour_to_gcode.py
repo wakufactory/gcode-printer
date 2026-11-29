@@ -342,7 +342,12 @@ def build_body(layers, s: Settings, walls: int, infill: str,
             for (x, y) in loop[1:] + [loop[0]]:
                 b.extrude_to(x, y, thickness, speed)
 
-        if infill == "solid":
+        # infill: "solid" は全層、"disk" は穴のない層 (円盤層) だけを
+        # 埋める。円盤底 + 上は中空の二重壁、という形のための選択肢で、
+        # 底の層だけを面にして内壁の足場にする
+        hatch = (infill == "solid"
+                 or (infill == "disk" and not layer.get("holes")))
+        if hatch:
             if s.native_style:
                 b.add("; FEATURE: Internal solid infill")
                 b.add(f"; LINE_WIDTH: {_fmt_num(s.line_width)}")
@@ -729,7 +734,8 @@ def main(argv=None):
     ap.add_argument("--walls", type=int, default=1)
     ap.add_argument("--seam", choices=["back", "corner"], default="back",
                     help="シーム位置 (back: -Y 方向 / corner: 左下の角)")
-    ap.add_argument("--infill", choices=["none", "solid"], default="none")
+    ap.add_argument("--infill", choices=["none", "solid", "disk"], default="none",
+                    help="disk は穴のない層 (円盤層) だけを埋める")
     ap.add_argument("--nozzle-temp", type=int, default=None,
                     help="初層ノズル温度。CONFIG より優先")
     ap.add_argument("--bed-temp", type=int, default=None,

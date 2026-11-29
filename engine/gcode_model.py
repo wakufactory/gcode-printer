@@ -264,7 +264,8 @@ def main(argv=None) -> int:
     ap.add_argument("--seam", choices=["back", "corner"], default="back",
                     help="layered のシーム位置 (back: -Y 方向 / corner: 左下の角)")
     ap.add_argument("--infill", default="none",
-                    help="layered の中埋め (solid で45°ハッチ)")
+                    help="layered の中埋め (solid で全層45°ハッチ、"
+                         "disk で穴のない円盤層だけ)")
     ap.add_argument("--absolute", action="store_true",
                     help="座標をベッド中心へ寄せず、そのまま使う")
     tpl = ap.add_mutually_exclusive_group()
