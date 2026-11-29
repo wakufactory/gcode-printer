@@ -61,14 +61,12 @@ UI_HTML = r"""<!DOCTYPE html>
 <body>
 <header>
   <h1>G-codeモデリング &amp; プリンタ送信</h1>
+  <button id="genBtn" type="button" class="primary">生成する</button>
   <span id="printerPill">プリンタ: 確認中…</span>
   <button id="statusBtn" type="button">状態を更新</button>
 </header>
 <main>
   <section id="left">
-    <div class="row" style="margin-bottom:4px">
-      <button id="genBtn" type="button" class="primary">生成する</button>
-    </div>
     <label>ジョブ名 (ファイル名になります)</label>
     <input type="text" id="jobName" value="model1">
 
@@ -130,7 +128,9 @@ UI_HTML = r"""<!DOCTYPE html>
   </section>
 
   <section id="right">
-    <h2 style="font-size:15px;margin-top:0">結果</h2>
+    <h2 style="font-size:15px;margin-top:0">生成ログ</h2>
+    <pre id="genLogPre" style="max-height:180px"></pre>
+    <h2 style="font-size:15px">結果</h2>
     <div id="glView"></div>
     <div class="hint" id="glHint" style="display:none;margin:4px 0 8px">ドラッグ: 回転 / ホイール・ピンチ: 拡縮 / 右ドラッグ: パン</div>
     <pre id="statPre">まだ生成していません。</pre>
@@ -173,7 +173,7 @@ UI_HTML = r"""<!DOCTYPE html>
       </div>
     </fieldset>
 
-    <h3 style="font-size:13px">ログ</h3>
+    <h3 style="font-size:13px">印刷ログ</h3>
     <pre id="logPre"></pre>
   </section>
 </main>
@@ -331,11 +331,15 @@ $("typeSel").addEventListener("change", () => {
 });
 $("jsonArea").addEventListener("input", () => { jsonDirty = true; });
 
-function log(msg) {
-  const el = $("logPre");
+function logTo(id, msg) {
+  const el = $(id);
   el.textContent += (el.textContent ? "\n" : "") + msg;
   el.scrollTop = el.scrollHeight;
 }
+// 生成まわり (生成・JSON の読み書き) は右ペイン最上部の生成ログへ、
+// 印刷まわり (送信・中止・カメラ) は下部の印刷ログへ分ける
+function logGen(msg) { logTo("genLogPre", msg); }
+function log(msg) { logTo("logPre", msg); }
 async function api(path, body) {
   const res = await fetch(path, body ? {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -396,10 +400,12 @@ async function refreshStatus() {
     } else {
       prog = " 進捗=" + (st.mc_percent ?? "?") + "%";
     }
+    // 温度は小数点以下を四捨五入して整数で表示する
+    const fmtTemp = v => (v == null || isNaN(Number(v))) ? "?" : String(Math.round(Number(v)));
     $("printerPill").textContent =
       "プリンタ: " + cfg.host + " 状態=" + (st.gcode_state ?? "?") +
       prog +
-      " ノズル=" + (st.nozzle_temper ?? "?") + "℃ ベッド=" + (st.bed_temper ?? "?") + "℃";
+      " ノズル=" + fmtTemp(st.nozzle_temper) + "℃ ベッド=" + fmtTemp(st.bed_temper) + "℃";
     // ライトの実状態をスイッチに同期 (操作直後は上書きしない)
     if (Array.isArray(st.lights_report) && Date.now() - lastLightToggle > 5000) {
       const cl = st.lights_report.find(v => v.node === "chamber_light");
@@ -420,7 +426,7 @@ $("genBtn").addEventListener("click", async () => {
   let model;
   try {
     model = jsonDirty ? JSON.parse($("jsonArea").value) : formToModel();
-  } catch (e) { log("JSON の解析に失敗: " + e.message); return; }
+  } catch (e) { logGen("JSON の解析に失敗: " + e.message); return; }
   const num = id => { const v = $(id).value; return v === "" ? null : parseFloat(v); };
   const options = {
     mode: $("optMode").value || null,
@@ -430,11 +436,12 @@ $("genBtn").addEventListener("click", async () => {
     infill: $("optInfill").value, seam: $("optSeam").value || "back"
   };
   $("genBtn").disabled = true;
-  log("生成中…");
+  logGen("生成中…");
   try {
     const data = await api("/api/generate", { model, options, name: $("jobName").value || "model",
                                               template: $("optTemplate").value || null });
     currentJob = data.job;
+    (currentJob.warnings || []).forEach(w => logGen("警告: " + w));
     const bb = currentJob.bbox;
     const bbTxt = bb ? "バウンディングボックス: X " + (bb[3] - bb[0]).toFixed(1) +
       " × Y " + (bb[4] - bb[1]).toFixed(1) + " × Z " + (bb[5] - bb[2]).toFixed(1) + " mm\n" : "";
@@ -443,7 +450,7 @@ $("genBtn").addEventListener("click", async () => {
       ? "終了Zチェック: OK (本体最高 Z " + zc.body_max_z + " mm、終了コードで Z が戻る箇所なし)\n"
       : "終了Zチェック: 警告! 終了コードで Z が戻る箇所が " + zc.hazards.length +
         " 件あります (行 " + zc.hazards.map(h => h.line).join(", ") + ")\n";
-    if (zc && !zc.ok) log("警告: 終了Zチェックで危険な箇所が見つかりました: " + JSON.stringify(zc.hazards));
+    if (zc && !zc.ok) logGen("警告: 終了Zチェックで危険な箇所が見つかりました: " + JSON.stringify(zc.hazards));
     $("statPre").textContent =
       "ファイル: " + currentJob.file + "\nテンプレート: " + (currentJob.template ?? "-") +
       "\nサイズ: " + currentJob.size + " bytes\n" + bbTxt + zcTxt +
@@ -459,8 +466,8 @@ $("genBtn").addEventListener("click", async () => {
     $("dlBtn").disabled = false;
     $("uploadBtn").disabled = false;
     $("printBtn").disabled = false;
-    log("生成完了: " + currentJob.file);
-  } catch (e) { log("生成エラー: " + e.message); }
+    logGen("生成完了: " + currentJob.file);
+  } catch (e) { logGen("生成エラー: " + e.message); }
   $("genBtn").disabled = false;
 });
 
@@ -546,14 +553,14 @@ $("saveJsonBtn").addEventListener("click", () => {
   let model;
   try {
     model = jsonDirty ? JSON.parse($("jsonArea").value) : formToModel();
-  } catch (e) { log("JSON の解析に失敗: " + e.message); return; }
+  } catch (e) { logGen("JSON の解析に失敗: " + e.message); return; }
   const blob = new Blob([JSON.stringify(model, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = ($("jobName").value || "model") + ".json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  log("モデルJSONを保存しました: " + a.download);
+  logGen("モデルJSONを保存しました: " + a.download);
 });
 $("loadJsonBtn").addEventListener("click", () => $("loadJsonFile").click());
 $("loadJsonFile").addEventListener("change", async () => {
@@ -564,8 +571,8 @@ $("loadJsonFile").addEventListener("change", async () => {
     fillForm(model);
     const base = f.name.replace(/\.json$/i, "");
     if (base) $("jobName").value = base;
-    log("モデルJSONを読み込みました: " + f.name);
-  } catch (e) { log("JSON の読み込みに失敗: " + e.message); }
+    logGen("モデルJSONを読み込みました: " + f.name);
+  } catch (e) { logGen("JSON の読み込みに失敗: " + e.message); }
   $("loadJsonFile").value = "";
 });
 
