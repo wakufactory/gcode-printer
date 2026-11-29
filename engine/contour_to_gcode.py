@@ -271,6 +271,22 @@ class GcodeBuilder:
 RETRACT_MIN_TRAVEL_MM = 1.0
 
 
+def _point_along_loop(loop, dist: float):
+    """閉ループの開始点から、ループ方向へ dist だけ進んだ点。"""
+    remaining = dist
+    for k in range(len(loop)):
+        x0, y0 = loop[k]
+        x1, y1 = loop[(k + 1) % len(loop)]
+        seg = math.hypot(x1 - x0, y1 - y0)
+        if seg < 1e-12:
+            continue
+        if remaining <= seg:
+            t = remaining / seg
+            return (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+        remaining -= seg
+    return loop[0]
+
+
 def build_body(layers, s: Settings, walls: int, infill: str,
                seam: str = "back") -> tuple[str, dict]:
     """輪郭スタック → 層ごとの G-code 本体 (開始/終了コードなし)。"""
@@ -359,6 +375,16 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                 b.travel(sx, sy, z)
             for (x, y) in loop[1:] + [loop[0]]:
                 b.extrude_to(x, y, thickness, speed)
+            # シーム重ね: 開始点を少し (線幅の 0.75 倍) 通り過ぎる。
+            # リトラクトで痩せる終端と、再開直後の立ち上がりの
+            # 両方がシームに集まるので、重ねて埋めないと一周の
+            # つなぎ目が切れて見える。穴側リングは開始点付近に
+            # 微小な区間が連なることがあるので、最初の区間長では
+            # なくループ方向へ指定距離進んだ点まで引く (弦で近似
+            # してもずれはミクロン単位)
+            if len(loop) > 1:
+                b.extrude_to(*_point_along_loop(loop, s.line_width * 0.75),
+                             thickness, speed)
 
         # infill: "solid" は全層、"disk" は穴のない層 (円盤層) だけを
         # 埋める。円盤底 + 上は中空の二重壁、という形のための選択肢で、
