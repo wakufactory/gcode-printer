@@ -110,6 +110,8 @@ UI_HTML = r"""<!DOCTYPE html>
       <input type="number" id="optWalls" step="1" min="1" value="1">
       <label>インフィル (積層型)</label>
       <select id="optInfill"><option value="none">なし</option><option value="solid">solid (全層)</option><option value="disk">円盤層だけ (底用)</option></select>
+      <label>ブリム幅 mm (積層型・初層のみ)</label>
+      <input type="number" id="optBrim" step="0.5" min="0" value="0">
       <label>シーム位置 (積層型)</label>
       <select id="optSeam"><option value="back">背面 (-Y方向)</option><option value="corner">左下の角</option></select>
     </fieldset>
@@ -438,7 +440,8 @@ $("genBtn").addEventListener("click", async () => {
     pitch: num("optPitch"), speed_factor: num("optSpeed"), speed_slope: num("optSlope"),
     flow_factor: num("optFlow"), fade_mm: num("optFade"),
     no_base: $("optNoBase").checked, walls: parseInt($("optWalls").value || "1", 10),
-    infill: $("optInfill").value, seam: $("optSeam").value || "back"
+    infill: $("optInfill").value, seam: $("optSeam").value || "back",
+    brim: num("optBrim")
   };
   $("genBtn").disabled = true;
   logGen("生成中…");
