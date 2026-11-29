@@ -362,8 +362,12 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                 # 糸引きがそのまま橋になり、外壁と内壁がシーム位置で
                 # つながって見える (プレビューは押し出ししか描かない
                 # ので差が分からない)。近い移動 (同心ループ間や合流層)
-                # は従来どおり連続させる
-                long_travel = (math.hypot(sx - b.cur[0], sy - b.cur[1])
+                # は従来どおり連続させる。初層だけは例外: 定着優先で
+                # リトラクトしない (再開直後の痩せが内壁の初層を
+                # 切って剥がれの起点になる。初層の糸引きは底面に
+                # 残るだけで害が少ない)
+                long_travel = (i > 0
+                               and math.hypot(sx - b.cur[0], sy - b.cur[1])
                                > RETRACT_MIN_TRAVEL_MM)
                 if long_travel:
                     b.retract()
@@ -404,7 +408,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                         math.hypot(x1 - b.cur[0], y1 - b.cur[1])
                         < math.hypot(x0 - b.cur[0], y0 - b.cur[1])):
                     (x0, y0), (x1, y1) = (x1, y1), (x0, y0)
-                long_travel = (b.cur is not None
+                long_travel = (i > 0 and b.cur is not None
                                and math.hypot(x0 - b.cur[0], y0 - b.cur[1])
                                > RETRACT_MIN_TRAVEL_MM)
                 if long_travel:
