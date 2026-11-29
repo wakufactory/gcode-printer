@@ -77,6 +77,8 @@ class Context:
         ns.update(self.vars)
         for fname, (params, body, _ln) in self.funcs.items():
             ns[fname] = self._make_callable(fname, params, body)
+        if "?" in text:
+            text = ost._translate_ternary(text)
         try:
             v = eval(text, {"__builtins__": {}}, ns)  # noqa: S307 (自分の式のみ)
         except NameError as e:
@@ -102,7 +104,8 @@ class Context:
                 for n2, (p2, b2, _l) in self.funcs.items():
                     if n2 != fname:
                         ns[n2] = self._make_callable(n2, p2, b2)
-                return float(eval(body, {"__builtins__": {}}, ns))
+                b = ost._translate_ternary(body) if "?" in body else body
+                return float(eval(b, {"__builtins__": {}}, ns))
             finally:
                 self._call_depth -= 1
         return call

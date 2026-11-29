@@ -332,10 +332,108 @@ _EXPR_NS.update({"pi": math.pi, "abs": abs, "min": min, "max": max,
                  "spow": lambda v, p: math.copysign(abs(v) ** p, v) if v else 0.0})
 
 
+def _match_bracket(s: str, open_at: int) -> int:
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    open_ch = s[open_at]
+    close_ch = pairs[open_ch]
+    depth = 0
+    for i in range(open_at, len(s)):
+        if s[i] == open_ch:
+            depth += 1
+        elif s[i] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _translate_ternary(expr: str) -> str:
+    """C 式の三項演算子 `条件 ? 真 : 偽` を Python の条件式に直す。
+
+    括弧の中、入れ子、連鎖 (右結合)、関数引数の中 (カンマ区切り)
+    に対応する。式の中では ':' は三項の区切りとしてだけ現れる
+    前提 (辞書やスライスは式に書かない)。Python 式の
+    `真 if 条件 else 偽` もそのまま使える。
+    """
+    depth = 0
+    q = -1
+    cond_start = 0
+    for i, ch in enumerate(expr):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch in ",;":
+            cond_start = i + 1  # 条件は直前の区切りの直後から
+        elif ch == "?" and depth == 0:
+            q = i
+            break
+    if q >= 0:
+        # 対応する ':' を探す (入れ子の '?' を数える)
+        depth = 0
+        pending = 1
+        colon = -1
+        for i in range(q + 1, len(expr)):
+            ch = expr[i]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif depth == 0 and ch == "?":
+                pending += 1
+            elif depth == 0 and ch == ":":
+                pending -= 1
+                if pending == 0:
+                    colon = i
+                    break
+        if colon < 0:
+            raise ValueError(f"三項演算子の ':' がありません: {expr}")
+        # 偽の側は次の区切り (カンマ等) の手前まで
+        depth = 0
+        pending = 0
+        false_end = len(expr)
+        for i in range(colon + 1, len(expr)):
+            ch = expr[i]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif depth == 0 and ch == "?":
+                pending += 1
+            elif depth == 0 and ch == ":" and pending > 0:
+                pending -= 1
+            elif depth == 0 and ch in ",;" and pending == 0:
+                false_end = i
+                break
+        cond = _translate_ternary(expr[cond_start:q])
+        yes = _translate_ternary(expr[q + 1:colon])
+        no = _translate_ternary(expr[colon + 1:false_end])
+        return (_translate_ternary(expr[:cond_start])
+                + f"({yes} if {cond} else {no})"
+                + _translate_ternary(expr[false_end:]))
+    # 最上位に '?' が無ければ、括弧の中だけ直して戻す
+    out = []
+    i = 0
+    while i < len(expr):
+        ch = expr[i]
+        if ch in "([{":
+            j = _match_bracket(expr, i)
+            if j < 0:
+                return expr  # 括弧が合わない式はそのまま (eval が文句を言う)
+            out.append(ch + _translate_ternary(expr[i + 1:j]) + expr[j])
+            i = j + 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _eval_expr(expr, z: float, t: float, extra: dict | None = None) -> float:
     """z と t (0..1 正規化) を変数とする数式を評価する。extra で追加変数も可。"""
     if isinstance(expr, (int, float)):
         return float(expr)
+    if "?" in expr:
+        expr = _translate_ternary(expr)
     ns = dict(_EXPR_NS)
     ns.update({"z": z, "t": t})
     if extra:
