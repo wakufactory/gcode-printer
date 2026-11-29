@@ -272,6 +272,8 @@ def main(argv=None) -> int:
                          "disk で穴のない円盤層だけ)")
     ap.add_argument("--brim", type=float, default=0.0,
                     help="layered のブリム幅 mm (初層のみ、0 でなし)")
+    ap.add_argument("--mesh-mm", type=float, default=3.0,
+                    help="infill=mesh の格子間隔 mm")
     ap.add_argument("--absolute", action="store_true",
                     help="座標をベッド中心へ寄せず、そのまま使う")
     tpl = ap.add_mutually_exclusive_group()
@@ -366,7 +368,8 @@ def main(argv=None) -> int:
         if args.speed_slope is not None:
             print("warning: --speed-slope は spiral のみ対応のため無視します")
         body, stats = base.build_body(layers, s, args.walls, args.infill,
-                                      args.seam, brim_mm=args.brim)
+                                      args.seam, brim_mm=args.brim,
+                                      mesh_mm=args.mesh_mm)
         emit(body, s, args, dummy_text, stats["layers"],
              stats["filament_mm"], spiral=False)
         print(f"layers={stats['layers']} loops={stats['loops']} "
