@@ -281,7 +281,9 @@ def status(cfg: dict, collect_seconds: float = 4.0) -> dict:
             "gcode_file", "print_error", "wifi_signal", "lights_report",
             # stg_cur = 実行中ステージ (レベリング・校正・加熱など。
             # -1 はステージなし)。UI 側で名前を引いて表示する
-            "stg_cur", "stg", "mc_print_stage", "mc_print_sub_stage")
+            "stg_cur", "stg", "mc_print_stage", "mc_print_sub_stage",
+            # 印刷開始時刻 (UNIX 秒)。UI 側で残り時間の予想に使う
+            "gcode_start_time")
     return {k: state.get(k) for k in keys if k in state} | {"raw_ok": bool(state)}
 
 

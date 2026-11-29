@@ -435,6 +435,24 @@ function stateLabel(st) {
   return base + ": " + name;
 }
 
+// 残り時間の粗い予想。開始時刻 (gcode_start_time) からの経過と
+// 層の進み具合を比例配分するだけの簡易計算で、準備工程や
+// 一時停止の時間も経過に含まれるので目安として出す
+function etaText(st) {
+  if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
+  const total = Number(st.total_layer_num), cur = Number(st.layer_num);
+  const start = Number(st.gcode_start_time);
+  if (!total || !cur || !start) return "";
+  const elapsed = Date.now() / 1000 - start;
+  if (elapsed <= 0) return "";
+  const remain = elapsed * (total - cur) / cur;
+  if (remain <= 0) return "";
+  const m = Math.max(1, Math.round(remain / 60));
+  const txt = m < 60 ? (m + "分")
+    : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
+  return " 残り約" + txt;
+}
+
 let pollTimer = null;
 function schedulePoll(state) {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
@@ -459,15 +477,14 @@ async function refreshStatus() {
     }
     const s = await api("/api/printer/status");
     const st = s.status;
-    // プリンタの進捗%はファイル内の時間見積もり (テンプレートの値) 基準で
-    // 実態と合わないため、主表示はレイヤー数から計算する
-    let prog;
+    // 進捗はレイヤー数ベースのみ (プリンタ側の進捗%はファイル内の
+    // 時間見積もり基準で実態と合わないので出さない)。残り時間は
+    // 開始時刻と層の進み具合からの粗い予想を添える
+    let prog = "";
     if (st.layer_num != null && st.total_layer_num) {
       const pct = Math.round(100 * st.layer_num / st.total_layer_num);
-      prog = " 層=" + st.layer_num + "/" + st.total_layer_num + " (" + pct + "%)" +
-             " [参考: プリンタ進捗=" + (st.mc_percent ?? "?") + "%]";
-    } else {
-      prog = " 進捗=" + (st.mc_percent ?? "?") + "%";
+      prog = " 層=" + st.layer_num + "/" + st.total_layer_num +
+             " (" + pct + "%)" + etaText(st);
     }
     // 温度は小数点以下を四捨五入して整数で表示する
     const fmtTemp = v => (v == null || isNaN(Number(v))) ? "?" : String(Math.round(Number(v)));
