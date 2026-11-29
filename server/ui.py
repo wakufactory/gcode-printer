@@ -314,6 +314,7 @@ const SAMPLES = {
     x: "(11 + 1.9*sin(2*pi*h/12))*cos(theta)", y: "(11 + 1.9*sin(2*pi*h/12))*sin(theta)" },
   "コップ (revolve)": { type: "revolve", z_max: 30, r: "12 + 3*sin(t*pi)", exp: "2", rot: "0", cx: "0", cy: "0" },
   "パイプ (revolve・穴つき)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "8", rot: "0", cx: "0", cy: "0" },
+  "コップ (revolve・合流底)": { type: "revolve", z_max: 20, r: "12", exp: "2", r_in: "max(8, 12 - z)", rot: "0", cx: "0", cy: "0" },
   "ねじれ柱 (revolve)": { type: "revolve", z_max: 25, r: "13", exp: "4", rot: "90*t", cx: "0", cy: "0" },
   "らせん (strand)": { type: "strand", z_max: 15, x: "13*cos(2*pi*z/3)", y: "13*sin(2*pi*z/3)" },
   "らせん点列 (points)": helixPoints(),
