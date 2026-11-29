@@ -308,6 +308,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
     stats = {"layers": 0, "loops": 0}
     prev_z = 0.0
     prev_fan: float | None = None
+    prev_starts: list[tuple[float, float]] = []
     for i, layer in enumerate(layers):
         if "z" in layer:
             z = float(layer["z"])
@@ -423,11 +424,26 @@ def build_body(layers, s: Settings, walls: int, infill: str,
         loops = offset_loops(poly, s, walls)
         stats["layers"] += 1
         stats["loops"] += len(loops)
+        cur_starts: list[tuple[float, float]] = []
         for loop in loops:
             cx = sum(p[0] for p in loop) / len(loop)
             cy = sum(p[1] for p in loop) / len(loop)
             loop = rotate_to_seam(loop, cx, cy, seam)
             sx, sy = loop[0]
+            # 前層の対応ループの開始点との距離 = シーム位置での
+            # 壁の横ずれ量。斜面ではこの分だけ下のビードとの
+            # 接触が減り、描き始めの痩せた区間が顔を出すので、
+            # シーム重ねを横ずれの分だけ伸ばして埋める
+            j = len(cur_starts)
+            if j < len(prev_starts):
+                shift = math.hypot(sx - prev_starts[j][0],
+                                   sy - prev_starts[j][1])
+            elif prev_starts:
+                shift = min(math.hypot(sx - px, sy - py)
+                            for px, py in prev_starts)
+            else:
+                shift = 0.0
+            cur_starts.append((sx, sy))
             if b.cur is not None:
                 # 長いトラベルはリトラクトで切る。無リトラクトだと
                 # 糸引きがそのまま橋になり、外壁と内壁がシーム位置で
@@ -450,16 +466,20 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                 b.travel(sx, sy, z)
             for (x, y) in loop[1:] + [loop[0]]:
                 b.extrude_to(x, y, thickness, speed)
-            # シーム重ね: 開始点を少し (線幅の 0.75 倍) 通り過ぎる。
-            # リトラクトで痩せる終端と、再開直後の立ち上がりの
-            # 両方がシームに集まるので、重ねて埋めないと一周の
-            # つなぎ目が切れて見える。穴側リングは開始点付近に
-            # 微小な区間が連なることがあるので、最初の区間長では
-            # なくループ方向へ指定距離進んだ点まで引く (弦で近似
-            # してもずれはミクロン単位)
+            # シーム重ね: 開始点を少し通り過ぎる。リトラクトで
+            # 痩せる終端と、再開直後の立ち上がりの両方がシームに
+            # 集まるので、重ねて埋めないと一周のつなぎ目が切れて
+            # 見える。重ね量は線幅の 0.75 倍を基本に、斜面では
+            # 横ずれ (shift) の分だけ伸ばす (上限は線幅の 2.5 倍)。
+            # 穴側リングは開始点付近に微小な区間が連なることが
+            # あるので、最初の区間長ではなくループ方向へ指定距離
+            # 進んだ点まで引く (弦で近似してもずれはミクロン単位)
             if len(loop) > 1:
-                b.extrude_to(*_point_along_loop(loop, s.line_width * 0.75),
+                overlap = min(s.line_width * 0.75 + shift,
+                              s.line_width * 2.5)
+                b.extrude_to(*_point_along_loop(loop, overlap),
                              thickness, speed)
+        prev_starts = cur_starts
 
         # infill: "solid" は全層ベタ、"disk" は穴のない層 (円盤層)
         # だけベタ。円盤底 + 上は中空の二重壁、という形のための
