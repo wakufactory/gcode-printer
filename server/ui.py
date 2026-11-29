@@ -437,9 +437,9 @@ function stateLabel(st) {
 
 // 残り時間の粗い予想。第一候補はプリンタの開始時刻
 // (gcode_start_time) からの経過と層の進み具合の比例配分。
-// ただし開始時刻が取れない・プリンタの時計がずれていて
-// 計算が破綻する場合は、この画面で観測した層の進み具合
-// (最初にこのジョブを見た時刻と層 → 現在) から見積もる
+// A1 系は開始時刻を報告しないので、通常はサーバーが記録した
+// 「ジョブを最初に見た時刻と層」からの見積もりに落ちる。
+// それも無い場合はこの画面で観測した層の進みから見積もる
 let etaTrack = { key: null, t0: 0, layer0: 0 };
 function updateEtaTrack(st) {
   const key = (st.subtask_name || "") + "|" + (st.total_layer_num || "");
@@ -459,6 +459,13 @@ function etaText(st) {
     // 開始が過去72時間以内でないと時計ずれとして信用しない
     if (elapsed > 0 && elapsed < 72 * 3600) {
       remain = elapsed * (total - cur) / cur;
+    }
+  }
+  if (remain == null) {
+    // サーバーが記録した「このジョブを最初に見た時刻と層」から
+    const t0 = Number(st.job_start_server), l0 = Number(st.job_start_layer) || 0;
+    if (t0 && cur > l0) {
+      remain = (now / 1000 - t0) / (cur - l0) * (total - cur);
     }
   }
   if (remain == null && etaTrack.t0 && cur > etaTrack.layer0) {
