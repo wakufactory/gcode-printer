@@ -92,8 +92,9 @@ server/app.py   生成をサブプロセスで実行し、検査とプレビュ�
 | revolve | `"r"` がある | ○ | ○ | tube 形式と同一視。layered では層ごとに断面をサンプル、spiral では onestroke 側の tube として読む |
 | strand | `"x"`,`"y"` があり `"turns"` がない | × | ○ | 断面を持たない1本線なので layered 不可（終了コード2でエラー） |
 | curve | `"x"`,`"y"`,`"turns"` がある | ○ | ○ | layered では層ごとに閉曲線化、spiral では専用ローダー |
+| parts | `"parts"` がある | ○ | × | 配置つき回転体の集合。各 part は revolve のキー + `"at": [x, y]` + `"z0"`。層ごとに断面を集めて複合層にする (後述 §7) |
 
-既定の方式は、layers なら layered、それ以外は spiral です。
+既定の方式は、layers と parts なら layered、それ以外は spiral です。
 
 ## 4. 共通基盤（contour_to_gcode.py）
 
@@ -188,6 +189,14 @@ server/app.py   生成をサブプロセスで実行し、検査とプレビュ�
 明示でき、それ以外は `z = first_layer_height + i × layer_height`、
 層厚は初層が `first_layer_height`、以降は `layer_height`
 （z 明示の層では前層との差）です。
+
+層は `{"shapes": [{"points":..., "holes":...}, ...]}` の複合形も
+持てます (parts 由来)。その場合は各図形の Polygon を
+`unary_union` して1つのジオメトリにし、重なれば合体、離れていれば
+MultiPolygon のまま扱います (壁オフセット・ハッチ・ブリムは
+複数ポリゴン対応。土台格子は `_outer_filled` で各ポリゴンの外形を
+union してから引く)。図形が空の層は、マーカーと環境切替だけ出して
+押し出しをしません。
 
 層ごとの処理手順:
 
@@ -522,7 +531,7 @@ DSL 側の数値評価 (`model_dsl.eval_num` と式マクロの呼び出し)
 
 ## 7. 変換器（gcode_model）
 
-front-end 側の変換は3つです。
+front-end 側の変換は4つです。
 
 - `revolve_to_layers`: 層高から層数を決め、各層の高さで
   `r, cx, cy, rot, exp` を評価して超楕円の輪郭を作る。円周方向の
@@ -542,6 +551,12 @@ front-end 側の変換は3つです。
   spiral を明示すると穴は無視される（警告あり）
 - `curve_to_layers`: 層 n の輪郭は ζ ∈ [n, n+1) の曲線そのもの。
   360点でサンプルし、ピッチは層高に合わせる
+- `parts_to_layers`: 配置つき回転体の集合を層列にする。各層の
+  高さで有効な part (上面が z0 を超え、z0 + z_max 以下) の断面を
+  `_revolve_at` でサンプルし (式の z / t は part ローカル)、
+  `at` だけずらして集める。図形が1つなら通常の層、複数なら
+  `{"shapes": [...]}` の複合層、0 なら空の複合層になる。
+  断面サンプル自体は `revolve_to_layers` と `_revolve_at` を共有する
 - `spiralize_layers`: §6.4 の通り
 
 出力の振り分け `emit()` が packaging との境界です（§8）。

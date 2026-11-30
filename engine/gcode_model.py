@@ -5,6 +5,7 @@
   points   {"points": [[x,y,z], ...]}        3D 点列 (一筆書きパス)
   layers   {"layers": [{"points": [[x,y],...]}, ...]}  層ごとの輪郭
   revolve  {"r": "式", "z_max": mm, ...}      回転体 (tube 形式)
+  parts    {"parts": [revolve + "at"/"z0", ...]} 配置つき回転体の集合 (layered 専用)
   strand   {"x": "式", "y": "式", "z_max": mm} 1本の上昇曲線
   curve    {"x": "式", "y": "式", "turns": n}  層レベル z の x(z), y(z)
 
@@ -52,6 +53,8 @@ def detect_type(data) -> str:
         return str(data["type"])
     if "layers" in data:
         return "layers"
+    if "parts" in data:
+        return "parts"
     if "points" in data:
         pts = data["points"]
         if pts and len(pts[0]) >= 3:
@@ -65,6 +68,41 @@ def detect_type(data) -> str:
 
 
 # ---------------------------------------------------------------- 変換器
+def _revolve_at(spec: dict, s: Settings, z: float, n: int,
+                state: dict) -> dict:
+    """回転体 spec を高さ z (その part のローカル座標) でサンプルした
+    1層分の断面を返す。state は合流警告を1回だけ出すための保持用。"""
+    z_max = float(spec["z_max"])
+    t = z / z_max if z_max else 0.0
+    r = ost._eval_expr(spec["r"], z, t)
+    cx = ost._eval_expr(spec.get("cx", 0), z, t)
+    cy = ost._eval_expr(spec.get("cy", 0), z, t)
+    rot = ost._eval_expr(spec.get("rot", 0), z, t)
+    exp = ost._eval_expr(spec.get("exp", 2), z, t)
+    # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
+    r = max(r, 0.3)
+    pts = base.superellipse_points(r, r, exp, rot, n)
+    layer = {"points": [(x + cx, y + cy) for x, y in pts]}
+    if "r_in" in spec:
+        r_in = ost._eval_expr(spec["r_in"], z, t)
+        if r_in > 0:
+            # 合流 (r_in >= r) と、帯が薄すぎてオフセットが潰れる
+            # 場合をまとめて、厚みの下限でクランプする
+            r_in_max = r - 1.2 * s.line_width
+            if r_in > r_in_max:
+                if not state.get("warned_pinch"):
+                    print("warning: r_in が r に近い/超える層があるため、"
+                          "帯の厚みを 1.2×線幅にクランプしました "
+                          "(外壁と内壁が合流する層として扱います)")
+                    state["warned_pinch"] = True
+                r_in = r_in_max
+            if r_in > 0:
+                exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t)
+                hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
+                layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
+    return layer
+
+
 def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
     """回転体パラメータ → 層ごとの断面ポリゴン列 (layered 用)。
 
@@ -84,38 +122,55 @@ def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
     z_max = float(spec["z_max"])
     n = int(float(spec.get("seg") or n))
     count = max(1, round(z_max / s.layer_height))
+    state: dict = {}
     layers = []
-    warned_pinch = False
     for i in range(count):
         z = s.first_layer_height + i * s.layer_height
-        t = z / z_max if z_max else 0.0
-        r = ost._eval_expr(spec["r"], z, t)
-        cx = ost._eval_expr(spec.get("cx", 0), z, t)
-        cy = ost._eval_expr(spec.get("cy", 0), z, t)
-        rot = ost._eval_expr(spec.get("rot", 0), z, t)
-        exp = ost._eval_expr(spec.get("exp", 2), z, t)
-        # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
-        r = max(r, 0.3)
-        pts = base.superellipse_points(r, r, exp, rot, n)
-        layer = {"points": [(x + cx, y + cy) for x, y in pts]}
-        if "r_in" in spec:
-            r_in = ost._eval_expr(spec["r_in"], z, t)
-            if r_in > 0:
-                # 合流 (r_in >= r) と、帯が薄すぎてオフセットが潰れる
-                # 場合をまとめて、厚みの下限でクランプする
-                r_in_max = r - 1.2 * s.line_width
-                if r_in > r_in_max:
-                    if not warned_pinch:
-                        print("warning: r_in が r に近い/超える層があるため、"
-                              "帯の厚みを 1.2×線幅にクランプしました "
-                              "(外壁と内壁が合流する層として扱います)")
-                        warned_pinch = True
-                    r_in = r_in_max
-                if r_in > 0:
-                    exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t)
-                    hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
-                    layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
-        layers.append(layer)
+        layers.append(_revolve_at(spec, s, z, n, state))
+    return layers
+
+
+def parts_to_layers(spec: dict, s: Settings):
+    """配置つき回転体の集合 (parts) → 層ごとの断面列 (layered 専用)。
+
+    各 part は revolve と同じキーに加えて "at": [x, y] (配置、
+    既定は原点) と "z0" (開始高さ、既定 0) を持つ。式の z と t は
+    part のローカル座標 (z - z0 と、その z_max での正規化)。
+    層ごとに、各 part の断面を集めて1層にする: 図形が1つなら
+    通常の層、複数なら {"shapes": [...]} の複合層 (エンジン側で
+    union され、離れた図形は MultiPolygon として描かれる)。
+    どの part も無い高さは空の複合層になる。
+    """
+    parts = spec["parts"]
+    total = max(float(p.get("z0", 0)) + float(p["z_max"]) for p in parts)
+    count = max(1, round(total / s.layer_height))
+    states = [dict() for _ in parts]
+    ns = [int(float(p.get("seg") or 128)) for p in parts]
+    layers = []
+    for i in range(count):
+        z = s.first_layer_height + i * s.layer_height
+        shapes = []
+        for p, state, n in zip(parts, states, ns):
+            z0 = float(p.get("z0", 0))
+            lz = z - z0
+            # 層の z はその層の上面。上面が z0 ちょうどの層はまだ
+            # part の下側なので含めない (lz > 0 の層から)
+            if lz < 1e-9 or lz > float(p["z_max"]) + 1e-9:
+                continue
+            layer = _revolve_at(p, s, lz, n, state)
+            at = list(p.get("at") or (0, 0))
+            ax = float(at[0]) if at else 0.0
+            ay = float(at[1]) if len(at) > 1 else 0.0
+            shape = {"points": [(x + ax, y + ay)
+                                for x, y in layer["points"]]}
+            if "holes" in layer:
+                shape["holes"] = [[(x + ax, y + ay) for x, y in hole]
+                                  for hole in layer["holes"]]
+            shapes.append(shape)
+        if len(shapes) == 1:
+            layers.append(shapes[0])
+        else:
+            layers.append({"shapes": shapes})
     return layers
 
 
@@ -287,13 +342,16 @@ def main(argv=None) -> int:
     data = json.loads(args.input.read_text(encoding="utf-8"))
     itype = detect_type(data)
     # r_in (穴) がある revolve は spiral では扱えないため、方式が
-    # 未指定なら layered を既定にする
-    mode = args.mode or ("layered" if itype == "layers"
+    # 未指定なら layered を既定にする。parts は layered 専用
+    mode = args.mode or ("layered" if itype in ("layers", "parts")
                          or (itype == "revolve" and isinstance(data, dict)
                              and data.get("r_in")) else "spiral")
     if mode == "layered" and itype in ("points", "strand"):
         print(f"error: {itype} 入力は断面を持たないため layered では出せません"
               f" (spiral を使ってください)", file=sys.stderr)
+        return 2
+    if mode == "spiral" and itype == "parts":
+        print("error: parts 入力は layered 専用です", file=sys.stderr)
         return 2
 
     s, dummy_text, notes = setup_settings(args)
@@ -356,6 +414,8 @@ def main(argv=None) -> int:
             layers = base.load_layers(args.input)
         elif itype == "revolve":
             layers = revolve_to_layers(data, s)
+        elif itype == "parts":
+            layers = parts_to_layers(data, s)
         elif itype == "curve":
             layers = curve_to_layers(data, s)
         else:
@@ -379,7 +439,11 @@ def main(argv=None) -> int:
         for i, layer in enumerate(layers):
             z = float(layer["z"]) if "z" in layer else \
                 s.first_layer_height + i * s.layer_height
-            preview_points += [(x, y, z) for x, y in layer["points"]]
+            if "shapes" in layer:
+                for sh in layer["shapes"]:
+                    preview_points += [(x, y, z) for x, y in sh["points"]]
+            else:
+                preview_points += [(x, y, z) for x, y in layer["points"]]
 
     if notes:
         print("config applied:")

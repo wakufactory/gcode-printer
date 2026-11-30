@@ -122,6 +122,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <tr><td><code>strand</code> 上昇曲線</td><td>z_max (必須), x, y (式・必須)</td><td>z, t</td></tr>
         <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
         <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
+        <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>z0</code> (開始高さ)</td><td>z, t (part ごと)</td></tr>
       </table>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
@@ -276,7 +277,20 @@ const SAMPLES = {
     "  y: 13*sin(2*pi*z/3)"
   ].join("\n"),
   "らせん点列 (points)": helixPointsText(),
-  "ツイストタワー (layers)": twistLayersText()
+  "ツイストタワー (layers)": twistLayersText(),
+  "2本のパイプ (parts)": [
+    "# 回転体を任意の位置に配置し、高さも個別に指定する",
+    "parts:",
+    "  revolve:",
+    "    at: 18, 0",
+    "    z_max: 12",
+    "    r: 7",
+    "    r_in: 4",
+    "  revolve:",
+    "    at: -18, 0",
+    "    z_max: 20",
+    "    r: 9"
+  ].join("\n")
 };
 Object.keys(SAMPLES).forEach(name => {
   const o = document.createElement("option"); o.value = name; o.textContent = name;

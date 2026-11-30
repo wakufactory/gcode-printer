@@ -44,7 +44,8 @@ PRINT_KEYS = {"mode": "str", "infill": "str", "seam": "str",
 STR_CHOICES = {"mode": ("spiral", "layered"),
                "infill": ("none", "solid", "disk"),
                "seam": ("back", "corner")}
-BLOCK_KINDS = ("revolve", "curve", "strand", "points", "layers", "print")
+BLOCK_KINDS = ("revolve", "curve", "strand", "points", "layers", "parts",
+               "print")
 
 _IDENT = r"[A-Za-z_]\w*"
 _NUM_RE = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
@@ -387,11 +388,53 @@ def _poly_points(inner: str, ctx: Context, lineno: int):
     return pts
 
 
+def _parse_parts(body, ctx: Context) -> dict:
+    """parts: の本体。各 part は1段深い revolve: ブロックで、
+    revolve のキーに加えて at (配置 x, y) と z0 (開始高さ) を持てる。"""
+    if not body:
+        raise _err(1, "parts が空です")
+    head_indent = min(ind for _ln, ind, _t in body)
+    groups: list[tuple[int, list]] = []
+    cur = None
+    for lineno, ind, text in body:
+        if ind == head_indent:
+            if not re.fullmatch(r"revolve\s*:", text):
+                raise _err(lineno, "parts の中には revolve: ブロックだけ"
+                                   "書けます (フィールドはもう1段深く)")
+            cur = (lineno, [])
+            groups.append(cur)
+        else:
+            if cur is None:
+                raise _err(lineno, "parts の先頭は revolve: ブロックです")
+            cur[1].append((lineno, ind, text))
+    table = dict(MODEL_KEYS["revolve"])
+    table["z0"] = "num"
+    parts = []
+    for _head_lineno, fields in groups:
+        part: dict = {}
+        rest = []
+        for lineno, ind, text in fields:
+            m = re.fullmatch(rf"({_IDENT})\s*:\s*(.+)", text)
+            if m and m.group(1) == "at":
+                xy = [p.strip() for p in _split_top(m.group(2))]
+                if len(xy) != 2:
+                    raise _err(lineno, "at は 'x, y' で書いてください")
+                part["at"] = [ctx.eval_num(xy[0], lineno),
+                              ctx.eval_num(xy[1], lineno)]
+            else:
+                rest.append((lineno, ind, text))
+        part.update(_parse_fields("revolve", rest, ctx, table))
+        parts.append(part)
+    return {"type": "parts", "parts": parts}
+
+
 def _parse_model_block(kind: str, body, ctx: Context) -> dict:
     if kind == "points":
         return _parse_points(body, ctx)
     if kind == "layers":
         return _parse_layers(body, ctx)
+    if kind == "parts":
+        return _parse_parts(body, ctx)
     out = _parse_fields(kind, body, ctx, MODEL_KEYS[kind])
     out["type"] = kind
     return out
@@ -424,7 +467,7 @@ def _expand_macro(name: str, arg_texts: list[str], ctx: Context,
         substituted.append((blineno, bind, t))
     if not substituted:
         raise _err(lineno, f"マクロ '{name}' の本体が空です")
-    hm = re.fullmatch(r"(revolve|curve|strand|points|layers)\s*:", substituted[0][2])
+    hm = re.fullmatch(r"(revolve|curve|strand|points|layers|parts)\s*:", substituted[0][2])
     if not hm:
         raise _err(lineno, f"マクロ '{name}' の本体はモデルブロックで"
                            "始めてください")
@@ -470,7 +513,7 @@ def parse(text: str):
             ctx.check_name(name, lineno)
             ctx.vars[name] = ctx.eval_num(m.group(2), lineno)
             continue
-        m = re.fullmatch(r"(revolve|curve|strand|points|layers|print)\s*:", content)
+        m = re.fullmatch(r"(revolve|curve|strand|points|layers|parts|print)\s*:", content)
         if m:
             kind = m.group(1)
             body, i = _collect_body(lines, i, 0)

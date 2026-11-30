@@ -189,6 +189,18 @@ def offset_loops(poly: Polygon, s: Settings, walls: int):
     return loops
 
 
+def _outer_filled(poly):
+    """穴を埋めた外形だけのジオメトリ (土台格子用)。
+
+    複数ポリゴン (MultiPolygon) の場合は各ポリゴンの外形を
+    union する。
+    """
+    if poly.geom_type == "Polygon":
+        return Polygon(list(poly.exterior.coords))
+    return unary_union([Polygon(list(g.exterior.coords))
+                        for g in poly.geoms if g.geom_type == "Polygon"])
+
+
 def hatch_lines(poly: Polygon, s: Settings, walls: int, angle_deg: float,
                 spacing: float | None = None):
     """内側をハッチングで埋める線分列 (ソリッドインフィル用)。
@@ -324,8 +336,15 @@ def build_body(layers, s: Settings, walls: int, infill: str,
         base_speed = s.first_layer_speed if i == 0 else s.print_speed
         speed = s.speed_for(base_speed, thickness)
 
-        poly = Polygon(layer["points"],
-                       holes=layer.get("holes"))
+        if "shapes" in layer:
+            # 複合層 (parts 由来): 複数の図形を union して1層にする。
+            # 離れた図形同士なら MultiPolygon のまま扱う
+            geoms = [Polygon(sh["points"], holes=sh.get("holes"))
+                     for sh in layer["shapes"]]
+            poly = unary_union(geoms) if geoms else Polygon()
+        else:
+            poly = Polygon(layer["points"],
+                           holes=layer.get("holes"))
         if not poly.is_valid:
             poly = unary_union(poly)
         if s_center_needed(layer):
@@ -362,6 +381,12 @@ def build_body(layers, s: Settings, walls: int, infill: str,
 
         hop_cmd = "G1" if s.native_style else "G0"
 
+        if poly.is_empty:
+            # 図形のない層 (parts の高さの隙間など)。層マーカーと
+            # 環境切替だけ出して、押し出しはしない
+            prev_starts = []
+            continue
+
         def draw_segments(segments) -> None:
             """ハッチ系の線分列を描く (土台格子とインフィルで共用)。"""
             for seg in segments:
@@ -393,7 +418,7 @@ def build_body(layers, s: Settings, walls: int, infill: str,
                 b.add(f"; LINE_WIDTH: {_fmt_num(s.line_width)}")
             # 外形は移動済みの poly から取る (層データは原点中心で、
             # ベッド中心への移動は poly 側でだけ行われている)
-            outer_poly = Polygon(list(poly.exterior.coords))
+            outer_poly = _outer_filled(poly)
             for angle in (45.0, -45.0):
                 draw_segments(hatch_lines(outer_poly, s, 1, angle,
                                           base_grid_mm))
