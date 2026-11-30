@@ -4,6 +4,7 @@
 標準ライブラリのみで動作する (生成エンジン側で shapely が必要)。
 
   GET  /                        ブラウザ UI
+  GET  /MODEL_DSL.md            モデルソース言語の仕様書 (UI のリファレンス用)
   POST /api/generate            モデルソース (DSL / JSON) → .gcode.3mf 生成
   GET  /api/jobs/<id>/file      生成ファイルのダウンロード
   GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間)
@@ -366,6 +367,17 @@ class Handler(BaseHTTPRequestHandler):
                 body = UI_HTML.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/MODEL_DSL.md":
+                doc = ROOT / "MODEL_DSL.md"
+                if not doc.exists():
+                    return self.fail("MODEL_DSL.md がありません", 404)
+                body = doc.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)

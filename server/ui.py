@@ -56,6 +56,16 @@ UI_HTML = r"""<!DOCTYPE html>
   legend { font-size:12px; color:var(--mut); padding:0 6px; }
   .chk { display:flex; gap:6px; align-items:center; font-size:13px; color:#e6e8ea; margin:6px 0; }
   .chk input { width:auto; }
+  details.ref { margin-top:12px; border:1px solid var(--bd); border-radius:6px; padding:8px 12px 10px; }
+  details.ref summary { cursor:pointer; font-size:13px; }
+  .ref h4 { font-size:12.5px; margin:12px 0 4px; }
+  .ref p, .ref li { font-size:12px; line-height:1.55; }
+  .ref ul { margin:4px 0; padding-left:18px; }
+  .ref code { font-family: ui-monospace, Menlo, monospace; font-size:11.5px; background:var(--field); padding:0 3px; border-radius:3px; }
+  .ref pre { max-height:none; font-size:11.5px; }
+  .ref table { border-collapse:collapse; font-size:11.5px; margin:4px 0; }
+  .ref th, .ref td { border:1px solid var(--bd); padding:2px 6px; text-align:left; }
+  .ref a { color:var(--acc); }
 </style>
 </head>
 <body>
@@ -89,6 +99,41 @@ UI_HTML = r"""<!DOCTYPE html>
       <button id="loadSrcBtn" type="button">ソースを読み込む</button>
       <input type="file" id="loadSrcFile" accept=".gmodel,.txt,.json,text/plain,application/json" style="display:none">
     </div>
+
+    <details class="ref">
+      <summary>DSLリファレンス</summary>
+      <p>1行1文。<code>#</code> 以降はコメント。ブロックはインデントで表します。モデルはファイルに1つだけ。全文は <a href="/MODEL_DSL.md" target="_blank" rel="noopener">MODEL_DSL.md</a>。</p>
+      <h4>変数とマクロ</h4>
+      <pre>height = 20            # 定数変数 (その場で評価)
+floor(z) = z &lt; 1 ? 0 : 8   # 式マクロ (1行関数)
+
+def cup(r, rin, hgt):  # ブロックマクロ
+  revolve:
+    z_max: hgt
+    r: r
+    r_in: rin
+
+model: cup(12, 8, height)   # マクロ呼び出し</pre>
+      <h4>モデルブロック</h4>
+      <table>
+        <tr><th>種類</th><th>キー</th><th>式の変数</th></tr>
+        <tr><td><code>revolve</code> 回転体</td><td>z_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg</td><td>z, t</td></tr>
+        <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須)</td><td>z, theta, h, t</td></tr>
+        <tr><td><code>strand</code> 上昇曲線</td><td>z_max (必須), x, y (式・必須)</td><td>z, t</td></tr>
+        <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
+        <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
+      </table>
+      <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
+      <h4>式</h4>
+      <ul>
+        <li>関数: <code>sin cos tan asin acos atan atan2 sqrt exp log floor ceil fabs fract spow</code>、定数 <code>pi</code>、<code>min max abs</code></li>
+        <li>比較 <code>&lt; &lt;= &gt; &gt;= == !=</code>、論理 <code>and or not</code></li>
+        <li>三項演算子: <code>条件 ? 真 : 偽</code> または <code>真 if 条件 else 偽</code> (入れ子・連鎖可)</li>
+        <li><code>z, t, theta, h</code> は予約語で、変数名には使えません</li>
+      </ul>
+      <h4>print ブロック (生成オプション)</h4>
+      <p><code>mode</code> (spiral / layered) / <code>walls</code> / <code>infill</code> (none / solid / disk) / <code>seam</code> (back / corner) / <code>pitch</code> / <code>brim</code> / <code>base_grid</code> / <code>speed_factor</code> / <code>speed_slope</code> / <code>flow_factor</code> / <code>fade_mm</code> / <code>no_base</code> (true / false)</p>
+    </details>
   </section>
 
   <section id="right">
