@@ -109,7 +109,12 @@ def demo_path(turns: int, steps_per_turn: int, pitch: float,
     z = z_start
     for step in range(total):
         turn = step / steps_per_turn
-        factor = _smoothstep(turn / ramp_turns) if ramp_turns > 0 else 1.0
+        if ramp_turns > 0:
+            # 土台なしでは最初の1周を z 一定にし、ランプは2周目から
+            factor = _smoothstep(turn / ramp_turns) if base \
+                else _smoothstep((turn - 1.0) / ramp_turns)
+        else:
+            factor = 1.0
         z += pitch / steps_per_turn * factor
         zs.append(z)
 
@@ -143,6 +148,9 @@ def demo_path(turns: int, steps_per_turn: int, pitch: float,
             thick = zs[i] - zs[i - steps_per_turn]
         else:
             thick = pitch
+        if not base and i < steps_per_turn:
+            # 平らな最初の1周は通常の初層として引く
+            thick = s.layer_height
         th.append(max(thick, 0.02))  # ランプ初期の過少押し出しを避ける下限
         # テクスチャ: 区間開始点の角度と高さで流量を揺らす。
         # 流量を増やすと線が横に膨らみ、減らすと細くなる = 壁の凹凸になる。
@@ -455,6 +463,10 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
     周ごとの弧長を測り、目標区間長 seg_len (既定 0.8mm) ごとに
     リサンプルする。分割数は形状の大きさ・周長から決まる。
     高さには最初の3周のピッチランプ (ワープ) が入る。
+    土台なしのときは、最初の1周を z 一定で引いて通常の初層
+    (層高分の押し出し) にし、ランプは2周目から始める。素の
+    ランプのままだと最初の1周は「1周先との間隔」分しか
+    押し出されず、ベッドに乗る量が極端に少なくなるため。
     """
     turns = float(spec["turns"])
     dense = int(spec.get("dense_per_turn", 720))
@@ -616,6 +628,15 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
                   "土台なしで生成します")
             base = False
     z_off = s.first_layer_height + (s.layer_height if base else 0.0)
+    # 土台なしでは最初の1周を平らにする (heff が高さの実効関数)。
+    # 土台ありでは従来どおり height そのまま
+    flat_first = not base
+
+    def heff(zeta: float) -> float:
+        if flat_first:
+            return 0.0 if zeta <= 1.0 else height(zeta - 1.0)
+        return height(zeta)
+
     for n, pts_n in enumerate(turn_points):
         for i, (x, y, zeta) in enumerate(pts_n):
             if base and n == 0 and outer_at is not None and blend_cum is not None:
@@ -624,11 +645,15 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
                 ox, oy = outer_at(u)
                 f = 1.0 - zeta  # zeta=0 で外周、1 で中心線
                 x, y = ox + (x - ox) * (1.0 - f), oy + (y - oy) * (1.0 - f)
-            pts.append((x, y, z_off + height(zeta)))
+            pts.append((x, y, z_off + heff(zeta)))
             if zeta + 1.0 <= turns:
-                thick = height(zeta + 1.0) - height(zeta)
+                thick = heff(zeta + 1.0) - heff(zeta)
             else:
-                thick = height(zeta) - height(zeta - 1.0)
+                thick = heff(zeta) - heff(zeta - 1.0)
+            if flat_first and zeta < 1.0:
+                # 平らな最初の1周は通常の初層として引く (間隔分では
+                # なく層高分を押し出す)
+                thick = s.layer_height
             th.append(max(thick, 0.02))
     return pts, th, meta
 
@@ -650,6 +675,9 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         base=True (既定) のとき、demo と同じ3周のリング土台を
         最初の断面に沿って先に描き、タワー最初の1周でオフセットを
         +線幅 → 0 にブレンドして接続する。土台なしは --no-base。
+        土台なしのときは、最初の1周を z 一定で引いて通常の初層
+        (層高分の押し出し) にし、ピッチランプは2周目から始める
+        (curve 形式も同じ)。
     """
     spec = json.loads(path.read_text(encoding="utf-8"))
     if "x" in spec and "y" in spec and "turns" in spec:
@@ -720,7 +748,13 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     z = z_start
     step = 0
     while z < z_max:
-        factor = _smoothstep((step / spt) / ramp_turns)
+        turn = step / spt
+        if base:
+            factor = _smoothstep(turn / ramp_turns)
+        else:
+            # 土台なし: 最初の1周は z 一定 (初層として平らに引く)、
+            # ランプは2周目から始める
+            factor = _smoothstep((turn - 1.0) / ramp_turns)
         z += p / spt * factor
         zs.append(z)
         step += 1
@@ -752,6 +786,9 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
             thick = zs[k] - zs[k - spt]
         else:
             thick = p
+        if not base and k < spt:
+            # 平らな最初の1周は通常の初層として引く
+            thick = s.layer_height
         th.append(max(thick, 0.02))
     # オーバーハングチェック: 1周下の同じ角度の点との横ずれ
     # (土台リング同士の比較は除き、タワー部だけで見る)。

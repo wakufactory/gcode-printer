@@ -226,7 +226,8 @@ def _resample_closed(pts, n: int):
 def spiralize_layers(layers, s: Settings, pitch: float, n: int = 240):
     """層ごとの輪郭列 → スパイラル一筆書きパス (輪郭間を線形補間)。
 
-    土台リングは付かない (最初の1周がそのままベッドに乗る)。
+    土台リングは付かない。最初の1周は z 一定で引いて通常の
+    初層にし、2周目から輪郭間を補間しながら上昇する。
     穴 (holes) は螺旋化できないので無視する。
     """
     if any(layer.get("holes") for layer in layers):
@@ -241,7 +242,9 @@ def spiralize_layers(layers, s: Settings, pitch: float, n: int = 240):
     zs = [float(layer["z"]) if "z" in layer
           else s.first_layer_height + i * pitch
           for i, layer in enumerate(layers)]
-    points = []
+    # 最初の1周は z 一定 (初層)。続く補間ループの開始点と同一点に
+    # なるが、距離 0 の区間は本体生成側で読み飛ばされる
+    points = [(x, y, zs[0]) for x, y in contours[0]]
     for i in range(len(contours) - 1):
         for k in range(n):
             u = k / n
