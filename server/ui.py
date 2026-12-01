@@ -102,7 +102,7 @@ UI_HTML = r"""<!DOCTYPE html>
 
     <details class="ref">
       <summary>DSLリファレンス</summary>
-      <p>1行1文。<code>#</code> 以降はコメント。ブロックはインデントで表します。モデルはファイルに1つだけ。全文は <a href="/MODEL_DSL.md" target="_blank" rel="noopener">MODEL_DSL.md</a>。</p>
+      <p>1行1文。<code>#</code> 以降はコメント。ブロックはインデントで表します。行末に <code>\</code> を置くと次の行に継続できます。モデルはファイルに1つだけ。全文は <a href="/MODEL_DSL.md" target="_blank" rel="noopener">MODEL_DSL.md</a>。</p>
       <h4>変数とマクロ</h4>
       <pre>height = 20            # 定数変数 (その場で評価)
 floor(z) = z &lt; 1 ? 0 : 8   # 式マクロ (1行関数)

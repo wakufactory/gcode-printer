@@ -203,14 +203,36 @@ def _split_kw(arg: str):
 
 # ---------------------------------------------------------------- 行の処理
 def _logical_lines(text: str):
+    """物理行 → 論理行 (行番号, インデント, 内容) の列。
+
+    コメント (# 以降) は物理行ごとに先に除く。内容が空の行は
+    無視する。行末が \\ の行は次の行に継続する (継続行の
+    インデントは無視され、論理行の行番号とインデントは
+    最初の行のものになる)。空行は継続を妨げない。
+    """
     lines = []
+    buf = None  # (lineno, indent, content) 継続中の論理行
     for lineno, raw in enumerate(text.splitlines(), 1):
         no_comment = raw.split("#", 1)[0]
         if not no_comment.strip():
             continue
         expanded = no_comment.expandtabs(4)
         indent = len(expanded) - len(expanded.lstrip(" "))
-        lines.append((lineno, indent, expanded.strip()))
+        content = expanded.strip()
+        if content.endswith("\\"):
+            part = content[:-1]
+            if buf is None:
+                buf = (lineno, indent, part)
+            else:
+                buf = (buf[0], buf[1], buf[2] + part)
+            continue
+        if buf is not None:
+            lines.append((buf[0], buf[1], buf[2] + content))
+            buf = None
+        else:
+            lines.append((lineno, indent, content))
+    if buf is not None:
+        raise _err(buf[0], "行末の \\ の後に続く行がありません")
     return lines
 
 
