@@ -395,29 +395,64 @@ function stateLabel(st) {
   return base + ": " + name;
 }
 
-// 残り時間の粗い予想。この UI から印刷を開始した時刻を
-// localStorage に覚えておき、そこからの経過と層の進み具合を
-// 比例配分するだけの簡易計算 (準備工程や一時停止の時間も
-// 経過に含まれる目安)。Studio 等から始めた印刷では出ない
+// 経過時間と残り時間の粗い予想。この UI から印刷を開始した
+// 時刻 (t) と、1層目が始まった時刻 (l1) を localStorage に
+// 覚えておく。経過は「準備」(開始→1層目) と「印刷」(1層目→
+// 現在) に分けて表示し、残り時間は印刷側の経過と層の進み
+// 具合だけから比例配分する (準備時間のばらつきを予想に
+// 混ぜないため。一時停止の時間は印刷側に含まれる目安)。
+// Studio 等から始めた印刷では出ない
 let printStart = null;
 try {
   printStart = JSON.parse(localStorage.getItem("gpPrintStart") || "null");
 } catch (e) { printStart = null; }
+function savePrintStart() {
+  try {
+    localStorage.setItem("gpPrintStart", JSON.stringify(printStart));
+  } catch (e) { /* 保存できなくても表示は続ける */ }
+}
+function startMatches(st) {
+  if (!printStart || !printStart.t) return false;
+  // 別のジョブの開始時刻で計算しない
+  if (st.subtask_name && printStart.name && st.subtask_name !== printStart.name) return false;
+  return (Date.now() - printStart.t) <= 12 * 3600 * 1000;
+}
+// 1層目の開始を検出して l1 に記録する (状態ポーリングから呼ぶ)
+function noteLayerStart(st) {
+  if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return;
+  if (!startMatches(st) || printStart.l1) return;
+  if (Number(st.layer_num) >= 1) {
+    printStart.l1 = Date.now();
+    savePrintStart();
+  }
+}
+function fmtDur(sec) {
+  if (sec < 60) return "1分未満";
+  const m = Math.round(sec / 60);
+  return m < 60 ? (m + "分")
+    : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
+}
+function elapsedText(st) {
+  if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
+  if (!startMatches(st)) return "";
+  const now = Date.now();
+  if (printStart.l1) {
+    return " 経過 準備" + fmtDur((printStart.l1 - printStart.t) / 1000) +
+           "/印刷" + fmtDur((now - printStart.l1) / 1000);
+  }
+  return " 経過 準備" + fmtDur((now - printStart.t) / 1000);
+}
 function etaText(st) {
   if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
   const total = Number(st.total_layer_num), cur = Number(st.layer_num);
   if (!total || !cur || cur >= total) return "";
-  if (!printStart || !printStart.t) return "";
-  // 別のジョブの開始時刻で計算しない
-  if (st.subtask_name && printStart.name && st.subtask_name !== printStart.name) return "";
-  const elapsed = (Date.now() - printStart.t) / 1000;
-  if (elapsed <= 0 || elapsed > 12 * 3600) return "";
+  if (!startMatches(st) || !printStart.l1) return "";
+  // 残り予想は1層目以降の経過だけから出す (準備時間は混ぜない)
+  const elapsed = (Date.now() - printStart.l1) / 1000;
+  if (elapsed <= 0) return "";
   const remain = elapsed * (total - cur) / cur;
   if (remain <= 0) return "";
-  const m = Math.max(1, Math.round(remain / 60));
-  const txt = m < 60 ? (m + "分")
-    : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
-  return " 残り約" + txt;
+  return " 残り約" + fmtDur(remain);
 }
 
 let pollTimer = null;
@@ -445,13 +480,14 @@ async function refreshStatus() {
     const s = await api("/api/printer/status");
     const st = s.status;
     // 進捗はレイヤー数ベースのみ (プリンタ側の進捗%はファイル内の
-    // 時間見積もり基準で実態と合わないので出さない)。残り時間は
-    // 開始時刻と層の進み具合からの粗い予想を添える
+    // 時間見積もり基準で実態と合わないので出さない)。経過時間
+    // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
+    noteLayerStart(st);
     let prog = "";
     if (st.layer_num != null && st.total_layer_num) {
       const pct = Math.round(100 * st.layer_num / st.total_layer_num);
       prog = " 層=" + st.layer_num + "/" + st.total_layer_num +
-             " (" + pct + "%)" + etaText(st);
+             " (" + pct + "%)" + elapsedText(st) + etaText(st);
     }
     // 温度は小数点以下を四捨五入して整数で表示する
     const fmtTemp = v => (v == null || isNaN(Number(v))) ? "?" : String(Math.round(Number(v)));
@@ -533,11 +569,10 @@ async function send(kind) {
                    vibration_cali: $("calVib").checked, timelapse: $("calTimelapse").checked } });
     log(JSON.stringify(data.result, null, 2));
     if (kind === "print" && !dry) {
-      // 残り時間予想の起点として開始時刻を覚える
-      printStart = { t: Date.now(), name: currentJob.name };
-      try {
-        localStorage.setItem("gpPrintStart", JSON.stringify(printStart));
-      } catch (e) { /* 保存できなくても表示は続ける */ }
+      // 経過表示と残り時間予想の起点として開始時刻を覚える
+      // (l1 は1層目の開始を検出したときに記録する)
+      printStart = { t: Date.now(), name: currentJob.name, l1: null };
+      savePrintStart();
       setTimeout(refreshStatus, 3000);
     }
   } catch (e) { log("送信エラー: " + e.message); }
