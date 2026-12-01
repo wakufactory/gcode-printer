@@ -560,7 +560,7 @@ $("genBtn").addEventListener("click", async () => {
     if (zc && !zc.ok) logGen("警告: 終了Zチェックで危険な箇所が見つかりました: " + JSON.stringify(zc.hazards));
     const gp = currentJob.gen_params || [];
     const gpTxt = gp.length ? "プリントパラメータ:\n" + gp.map(p =>
-      "  " + p.label + ": " + p.value +
+      "  " + p.label + ": " + p.value + (p.actual ? " → " + p.actual : "") +
       (p.value === p.default ? " (既定)" : " (既定: " + p.default + ")")).join("\n") + "\n" : "";
     $("statPre").textContent =
       "ファイル: " + currentJob.file + "\nテンプレート: " + (currentJob.template ?? "-") +

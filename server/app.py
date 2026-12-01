@@ -141,17 +141,21 @@ def _fmt_gen_value(key: str, v) -> str:
     return str(v)
 
 
-def gen_param_state(options: dict) -> list[dict]:
+def gen_param_state(options: dict, actual_mode: str | None = None) -> list[dict]:
     """生成結果表示用: print: パラメータの実効値と既定値を返す。
-    specified はソースに明示されていたかどうか。"""
+    specified はソースに明示されていたかどうか。モードが自動の
+    ときは、エンジンが実際に使ったモードを actual に入れる。"""
     out = []
     for key, label, default in GEN_PARAM_DEFS:
         specified = key in options and options[key] not in (None, "")
         value = options[key] if specified else default
-        out.append({"key": key, "label": label,
-                    "value": _fmt_gen_value(key, value),
-                    "default": _fmt_gen_value(key, default),
-                    "specified": specified})
+        entry = {"key": key, "label": label,
+                 "value": _fmt_gen_value(key, value),
+                 "default": _fmt_gen_value(key, default),
+                 "specified": specified}
+        if key == "mode" and not specified and actual_mode:
+            entry["actual"] = actual_mode
+        out.append(entry)
     return out
 
 
@@ -206,10 +210,12 @@ def run_generate(model: dict, options: dict, name: str,
         raise snd.SenderError("生成に失敗しました:\n" + log.strip()[-3000:])
 
     info = snd.validate_3mf(out)
+    mm = re.search(r"^mode: (spiral|layered)$", log, re.M)
     job = {"id": job_id, "name": slug, "file": out.name, "template": tpl.name,
            "size": out.stat().st_size, "log": log.strip(),
            "warnings": [ln for ln in log.splitlines() if "warning" in ln.lower()],
-           "gen_params": gen_param_state(options),
+           "gen_params": gen_param_state(
+               options, actual_mode=mm.group(1) if mm else None),
            **info}
     pinfo = extract_path({**job, "_dir": d})
     job["bbox"] = pinfo["bbox"]

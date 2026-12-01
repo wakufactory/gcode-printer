@@ -356,6 +356,9 @@ def main(argv=None) -> int:
     if mode == "spiral" and itype == "parts":
         print("error: parts 入力は layered 専用です", file=sys.stderr)
         return 2
+    # サーバーが生成結果に実効モードを表示するため、解決後の
+    # モードを機械可読な1行で出す (app.py が ^mode: で拾う)
+    print(f"mode: {mode}")
 
     s, dummy_text, notes = setup_settings(args)
     if args.flow_factor != 1.0:
