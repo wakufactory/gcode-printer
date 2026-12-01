@@ -682,6 +682,11 @@ Z +10 リフトと提示位置への移動）。ベッドレベリング等を�
   キャリブレーション類はファイルではなく**送信時フラグ**で、
   優先順位は UI のチェック > `config.json` の `print_defaults`。
   `bed_leveling` / `bed_levelling` は綴りゆれがあるため両方送る。
+  パラメータの定義 (キー・表示名・組み込み既定値) は sender の
+  `PRINT_PARAMS` が単一の置き場で、`/api/config` の
+  `print_params` 経由で UI が既定値を表示する (チェックボックス
+  の初期状態も実効既定値に合わせ、チェックの無いレイヤー検査と
+  AMS使用は状態行で表示)。
   開始前に状態を取り、印刷可能な状態（IDLE / FINISH / FAILED）
   でなければ弾く
 - 状態取得は `pushing.pushall` を投げ、数秒間 report を集めて

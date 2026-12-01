@@ -285,11 +285,35 @@ def status(cfg: dict, collect_seconds: float = 4.0) -> dict:
     return {k: state.get(k) for k in keys if k in state} | {"raw_ok": bool(state)}
 
 
+# 印刷開始コマンド (project_file) のパラメータ定義:
+# (キー, 表示名, 組み込み既定値)。config.json の print_defaults が
+# 既定値を上書きし、UI のチェックボックスが印刷ごとに上書きする。
+# UI はこの定義から既定値を表示する (サーバーと表示の単一の置き場)
+PRINT_PARAMS = [
+    ("bed_levelling", "ベッドレベリング", True),
+    ("flow_cali", "ダイナミックフローキャリブレーション", True),
+    ("vibration_cali", "振動補償キャリブレーション", False),
+    ("timelapse", "タイムラプス", False),
+    ("layer_inspect", "レイヤー検査", True),
+    ("use_ams", "AMS使用", False),
+]
+PRINT_PARAM_DEFAULTS = {k: d for k, _label, d in PRINT_PARAMS}
+
+
+def print_param_state(cfg: dict) -> list[dict]:
+    """UI 表示用に、各パラメータの実効既定値 (組み込み既定に
+    config の print_defaults を重ねたもの) を返す。"""
+    over = cfg.get("print_defaults", {}) or {}
+    return [{"key": k, "label": label, "default": bool(over.get(k, d))}
+            for k, label, d in PRINT_PARAMS]
+
+
 def build_payload(cfg: dict, filepath: Path, info: dict,
                   options: dict | None = None) -> dict:
     o = dict(cfg.get("print_defaults", {}))
     if options:
         o.update(options)
+    d = PRINT_PARAM_DEFAULTS
     return {"print": {
         "sequence_id": "0",
         "command": "project_file",
@@ -299,19 +323,19 @@ def build_payload(cfg: dict, filepath: Path, info: dict,
         "file": "",
         "url": f"file:///sdcard/cache/{filepath.name}",
         "md5": "",
-        "timelapse": bool(o.get("timelapse", False)),
+        "timelapse": bool(o.get("timelapse", d["timelapse"])),
         "bed_type": "auto",
         # 資料によって綴りが bed_leveling / bed_levelling と揺れるため両方送る
         # (実機向け実装でも両方送る例がある。未知フィールドは無視される)
-        "bed_leveling": bool(o.get("bed_levelling", True)),
-        "bed_levelling": bool(o.get("bed_levelling", True)),
-        "flow_cali": bool(o.get("flow_cali", True)),
+        "bed_leveling": bool(o.get("bed_levelling", d["bed_levelling"])),
+        "bed_levelling": bool(o.get("bed_levelling", d["bed_levelling"])),
+        "flow_cali": bool(o.get("flow_cali", d["flow_cali"])),
         # Studio は送信時の振動補償キャリブレーションを常にオフで送る
         # (開始 G-code 内の振動スイープ自体はフラグ無関係に毎回走る)
-        "vibration_cali": bool(o.get("vibration_cali", False)),
-        "layer_inspect": bool(o.get("layer_inspect", True)),
+        "vibration_cali": bool(o.get("vibration_cali", d["vibration_cali"])),
+        "layer_inspect": bool(o.get("layer_inspect", d["layer_inspect"])),
         "ams_mapping": [0],
-        "use_ams": bool(o.get("use_ams", False)),
+        "use_ams": bool(o.get("use_ams", d["use_ams"])),
     }}
 
 

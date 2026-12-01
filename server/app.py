@@ -388,7 +388,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True, "configured": cfg["_configured"],
                                 "host": p.get("host", ""), "serial": p.get("serial", ""),
                                 "templates": list_templates(),
-                                "template": default_template_name()})
+                                "template": default_template_name(),
+                                "print_params": snd.print_param_state(cfg)})
                 return
             if path == "/api/printer/status":
                 self.send_json({"ok": True, "status": snd.status(load_cfg())})

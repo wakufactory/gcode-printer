@@ -151,10 +151,11 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
     <fieldset>
       <legend>プリンタへ送る (LAN / Developer Mode)</legend>
       <label class="chk"><input type="checkbox" id="dryRun" checked> ドライラン (実際には送らない・内容確認のみ)</label>
-      <label class="chk"><input type="checkbox" id="calBed" checked> ベッドレベリング</label>
-      <label class="chk"><input type="checkbox" id="calFlow" checked> ダイナミックフローキャリブレーション</label>
-      <label class="chk"><input type="checkbox" id="calVib"> 振動補償キャリブレーション (Studio の送信時は常にオフ)</label>
-      <label class="chk"><input type="checkbox" id="calTimelapse"> タイムラプス</label>
+      <label class="chk"><input type="checkbox" id="calBed" checked> ベッドレベリング <span class="hint" id="defCalBed"></span></label>
+      <label class="chk"><input type="checkbox" id="calFlow" checked> ダイナミックフローキャリブレーション <span class="hint" id="defCalFlow"></span></label>
+      <label class="chk"><input type="checkbox" id="calVib"> 振動補償キャリブレーション (Studio の送信時は常にオフ) <span class="hint" id="defCalVib"></span></label>
+      <label class="chk"><input type="checkbox" id="calTimelapse"> タイムラプス <span class="hint" id="defCalTimelapse"></span></label>
+      <div class="hint" id="printParamState"></div>
       <label class="chk"><input type="checkbox" id="confirmPlate"> プレートが空で、フィラメントとプレート種別が合っていることを確認しました</label>
       <div class="row">
         <button id="uploadBtn" type="button" disabled>アップロードのみ</button>
@@ -320,6 +321,33 @@ async function api(path, body) {
   return data;
 }
 
+// 印刷パラメータの既定値をサーバー (sender の定義 + config の
+// print_defaults) から受けて表示する。チェックボックスの初期
+// 状態も既定値に合わせるが、ポーリングのたびに上書きすると
+// ユーザーの切り替えと競合するので、初期化は初回だけ
+let printParamsInit = false;
+function fillPrintParams(cfg) {
+  const list = cfg.print_params || [];
+  const boxes = { bed_levelling: ["calBed", "defCalBed"],
+                  flow_cali: ["calFlow", "defCalFlow"],
+                  vibration_cali: ["calVib", "defCalVib"],
+                  timelapse: ["calTimelapse", "defCalTimelapse"] };
+  const onoff = v => v ? "オン" : "オフ";
+  for (const p of list) {
+    const b = boxes[p.key];
+    if (!b) continue;
+    $(b[1]).textContent = "(既定: " + onoff(p.default) + ")";
+    if (!printParamsInit) $(b[0]).checked = !!p.default;
+  }
+  printParamsInit = true;
+  // チェックボックスの無いパラメータは状態行で出す
+  const rest = list.filter(p => !(p.key in boxes));
+  $("printParamState").textContent = rest.length
+    ? "その他の送信パラメータ: " +
+      rest.map(p => p.label + " " + onoff(p.default) + " (既定)").join(" / ")
+    : "";
+}
+
 function fillTemplates(cfg) {
   if (!cfg.templates) return;
   const sel = $("optTemplate");
@@ -472,6 +500,7 @@ async function refreshStatus() {
   try {
     const cfg = await api("/api/config");
     fillTemplates(cfg);
+    fillPrintParams(cfg);
     if (!cfg.configured) {
       $("printerPill").textContent = "プリンタ: 未設定 (config.json を編集してください)";
       schedulePoll(null);
