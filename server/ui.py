@@ -558,9 +558,13 @@ $("genBtn").addEventListener("click", async () => {
       : "終了Zチェック: 警告! 終了コードで Z が戻る箇所が " + zc.hazards.length +
         " 件あります (行 " + zc.hazards.map(h => h.line).join(", ") + ")\n";
     if (zc && !zc.ok) logGen("警告: 終了Zチェックで危険な箇所が見つかりました: " + JSON.stringify(zc.hazards));
+    const gp = currentJob.gen_params || [];
+    const gpTxt = gp.length ? "プリントパラメータ:\n" + gp.map(p =>
+      "  " + p.label + ": " + p.value +
+      (p.value === p.default ? " (既定)" : " (既定: " + p.default + ")")).join("\n") + "\n" : "";
     $("statPre").textContent =
       "ファイル: " + currentJob.file + "\nテンプレート: " + (currentJob.template ?? "-") +
-      "\nサイズ: " + currentJob.size + " bytes\n" + bbTxt + zcTxt +
+      "\nサイズ: " + currentJob.size + " bytes\n" + bbTxt + zcTxt + gpTxt +
       (currentJob.warnings.length ? "警告:\n" + currentJob.warnings.join("\n") + "\n" : "") +
       "\n--- エンジン出力 ---\n" + currentJob.log;
     $("glView").style.display = "block";

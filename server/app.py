@@ -99,6 +99,62 @@ def job_dir(job_id: str) -> Path:
     return WORK / job_id
 
 
+# 生成 (print:) パラメータの定義: (キー, 表示名, 既定値)。
+# 既定値はエンジン CLI (gcode_model.py) の argparse 既定と一致させる。
+# None はキーごとに意味が違う (mode=自動判定, pitch=テンプレートの
+# 層高, speed_slope=無効) ため、表示は _fmt_gen_value で整える
+GEN_PARAM_DEFS = [
+    ("mode", "モード", None),
+    ("pitch", "ピッチ", None),
+    ("walls", "壁の周数", 1),
+    ("infill", "インフィル", "none"),
+    ("seam", "シーム", "back"),
+    ("brim", "ブリム (mm)", 0),
+    ("base_grid", "土台格子 間隔 (mm)", 0),
+    ("speed_factor", "速度係数", 1),
+    ("speed_slope", "斜面速度 下限", None),
+    ("flow_factor", "流量係数", 1),
+    ("fade_mm", "フェード (mm)", 10),
+    ("no_base", "土台なし", False),
+    ("absolute", "絶対座標", False),
+]
+
+
+def _fmt_gen_num(v) -> str:
+    f = float(v)
+    return str(int(f)) if f == int(f) else str(f)
+
+
+def _fmt_gen_value(key: str, v) -> str:
+    if key in ("no_base", "absolute"):
+        return "オン" if v else "オフ"
+    if key == "mode":
+        return v if v in ("spiral", "layered") else "自動"
+    if key == "pitch":
+        return _fmt_gen_num(v) if v not in (None, "") else "テンプレートの層高"
+    if key == "speed_slope":
+        return _fmt_gen_num(v) if v else "なし"
+    if isinstance(v, bool):
+        return "オン" if v else "オフ"
+    if isinstance(v, (int, float)):
+        return _fmt_gen_num(v)
+    return str(v)
+
+
+def gen_param_state(options: dict) -> list[dict]:
+    """生成結果表示用: print: パラメータの実効値と既定値を返す。
+    specified はソースに明示されていたかどうか。"""
+    out = []
+    for key, label, default in GEN_PARAM_DEFS:
+        specified = key in options and options[key] not in (None, "")
+        value = options[key] if specified else default
+        out.append({"key": key, "label": label,
+                    "value": _fmt_gen_value(key, value),
+                    "default": _fmt_gen_value(key, default),
+                    "specified": specified})
+    return out
+
+
 def run_generate(model: dict, options: dict, name: str,
                  template_name=None, source_text: str | None = None) -> dict:
     tpl = resolve_template(template_name)
@@ -130,6 +186,8 @@ def run_generate(model: dict, options: dict, name: str,
         cmd += ["--fade-mm", str(float(options["fade_mm"]))]
     if options.get("no_base"):
         cmd += ["--no-base"]
+    if options.get("absolute"):
+        cmd += ["--absolute"]
     if options.get("walls"):
         cmd += ["--walls", str(int(options["walls"]))]
     if options.get("infill") in ("none", "solid", "disk"):
@@ -151,6 +209,7 @@ def run_generate(model: dict, options: dict, name: str,
     job = {"id": job_id, "name": slug, "file": out.name, "template": tpl.name,
            "size": out.stat().st_size, "log": log.strip(),
            "warnings": [ln for ln in log.splitlines() if "warning" in ln.lower()],
+           "gen_params": gen_param_state(options),
            **info}
     pinfo = extract_path({**job, "_dir": d})
     job["bbox"] = pinfo["bbox"]
