@@ -80,17 +80,18 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
     if any(ost._uses_theta(spec.get(k)) for k in
            ("r", "r_in", "exp", "exp_in", "cx", "cy", "rot")):
         return _revolve_at_theta(spec, s, z, n, state, t)
-    r = ost._eval_expr(spec["r"], z, t)
-    cx = ost._eval_expr(spec.get("cx", 0), z, t)
-    cy = ost._eval_expr(spec.get("cy", 0), z, t)
-    rot = ost._eval_expr(spec.get("rot", 0), z, t)
-    exp = ost._eval_expr(spec.get("exp", 2), z, t)
+    env = {"h": z}  # h は z の別名 (高さ mm。curve の h と意味を揃える)
+    r = ost._eval_expr(spec["r"], z, t, env)
+    cx = ost._eval_expr(spec.get("cx", 0), z, t, env)
+    cy = ost._eval_expr(spec.get("cy", 0), z, t, env)
+    rot = ost._eval_expr(spec.get("rot", 0), z, t, env)
+    exp = ost._eval_expr(spec.get("exp", 2), z, t, env)
     # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
     r = max(r, 0.3)
     pts = base.superellipse_points(r, r, exp, rot, n)
     layer = {"points": [(x + cx, y + cy) for x, y in pts]}
     if "r_in" in spec:
-        r_in = ost._eval_expr(spec["r_in"], z, t)
+        r_in = ost._eval_expr(spec["r_in"], z, t, env)
         if r_in > 0:
             # 合流 (r_in >= r) と、帯が薄すぎてオフセットが潰れる
             # 場合をまとめて、厚みの下限でクランプする
@@ -103,7 +104,7 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
                     state["warned_pinch"] = True
                 r_in = r_in_max
             if r_in > 0:
-                exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t)
+                exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t, env)
                 hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
                 layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
     return layer
@@ -121,7 +122,7 @@ def _revolve_at_theta(spec: dict, s: Settings, z: float, n: int,
     """
     def ev(key, default, theta):
         return ost._eval_expr(spec.get(key, default), z, t,
-                              {"theta": theta})
+                              {"theta": theta, "h": z})
 
     pts = []
     hole = []

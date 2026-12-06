@@ -722,8 +722,8 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         for i in range(n):
             z = z_min + (z_max - z_min) * i / (n - 1)
             t = i / (n - 1)
-            pts.append((_eval_expr(spec["x"], z, t),
-                        _eval_expr(spec["y"], z, t), z))
+            pts.append((_eval_expr(spec["x"], z, t, {"h": z}),
+                        _eval_expr(spec["y"], z, t, {"h": z}), z))
         # 自由曲線のビードは断面がほぼ円形とみなし、有効厚 = 0.8 * 線幅
         bead = 0.8 * s.line_width
         th = [bead] * (n - 1)
@@ -801,11 +801,11 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         if theta_base:
             r0 = ex0 = rot0 = cx0 = cy0 = 0.0
         else:
-            r0 = _eval_expr(spec.get("r", 16), z0, t0)
-            ex0 = _eval_expr(spec.get("exp", 2), z0, t0)
-            rot0 = _eval_expr(spec.get("rot", 0), z0, t0)
-            cx0 = _eval_expr(spec.get("cx", 0), z0, t0)
-            cy0 = _eval_expr(spec.get("cy", 0), z0, t0)
+            r0 = _eval_expr(spec.get("r", 16), z0, t0, {"h": z0})
+            ex0 = _eval_expr(spec.get("exp", 2), z0, t0, {"h": z0})
+            rot0 = _eval_expr(spec.get("rot", 0), z0, t0, {"h": z0})
+            cx0 = _eval_expr(spec.get("cx", 0), z0, t0, {"h": z0})
+            cy0 = _eval_expr(spec.get("cy", 0), z0, t0, {"h": z0})
         ring_turns = 3
         base_steps = ring_turns * spt
         prev = None
@@ -813,7 +813,7 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
             theta = 2 * math.pi * step / spt
             d = -s.line_width + 2 * s.line_width * step / base_steps
             if theta_base:
-                env = {"theta": theta}
+                env = {"theta": theta, "h": z0}
                 rb = _eval_expr(spec.get("r", 16), z0, t0, env)
                 exb = _eval_expr(spec.get("exp", 2), z0, t0, env)
                 rotb = _eval_expr(spec.get("rot", 0), z0, t0, env)
@@ -853,7 +853,7 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         zk = zs[k]
         t = (zk - z_start) / (z_max - z_start) if z_max > z_start else 0.0
         theta = 2 * math.pi * k / spt
-        env = {"theta": theta}
+        env = {"theta": theta, "h": zk}
         r = _eval_expr(spec.get("r", 16), zk, t, env)
         ex = _eval_expr(spec.get("exp", 2), zk, t, env)
         rot = _eval_expr(spec.get("rot", 0), zk, t, env)
