@@ -27,12 +27,14 @@ MAX_EXPAND_DEPTH = 10
 # キーの種類: "formula" (式として渡す), "num" (その場で評価),
 # "str" (裸の単語), "bool" (true/false)
 MODEL_KEYS = {
-    "revolve": {"z_max": "num", "seg": "num",
+    "revolve": {"z_max": "num", "seg": "num", "steps_per_turn": "num",
                 "r": "formula", "r_in": "formula", "exp": "formula",
                 "exp_in": "formula", "cx": "formula", "cy": "formula",
                 "rot": "formula"},
-    "curve": {"turns": "num", "x": "formula", "y": "formula"},
-    "strand": {"z_max": "num", "dz": "num", "x": "formula", "y": "formula"},
+    "curve": {"turns": "num", "dense_per_turn": "num", "seg_len": "num",
+              "x": "formula", "y": "formula"},
+    "strand": {"z_max": "num", "dz": "num", "z_min": "num",
+               "x": "formula", "y": "formula"},
 }
 REQUIRED_KEYS = {"revolve": ("z_max", "r"), "curve": ("turns", "x", "y"),
                  "strand": ("z_max", "x", "y")}
