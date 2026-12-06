@@ -117,12 +117,12 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       <h4>モデルブロック</h4>
       <table>
         <tr><th>種類</th><th>キー</th><th>式の変数</th></tr>
-        <tr><td><code>revolve</code> 回転体</td><td>h_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg (layered 用), steps_per_turn (spiral 用)</td><td>zeta, h, t, theta</td></tr>
-        <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須), dense_per_turn, seg_len</td><td>zeta, theta, h, t</td></tr>
-        <tr><td><code>strand</code> 上昇曲線</td><td>h_max (必須), x, y (式・必須), dz (高さ刻み mm・任意), h_min (開始高さ・任意)</td><td>zeta, h, t</td></tr>
+        <tr><td><code>revolve</code> 回転体</td><td>h_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg (layered 用), steps_per_turn (spiral 用)</td><td>z, h, t, theta</td></tr>
+        <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須), dense_per_turn, seg_len</td><td>z, theta, h, t</td></tr>
+        <tr><td><code>strand</code> 上昇曲線</td><td>h_max (必須), x, y (式・必須), dz (高さ刻み mm・任意), h_min (開始高さ・任意)</td><td>z, h, t</td></tr>
         <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
         <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
-        <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>h0</code> (開始高さ)</td><td>zeta, t (part ごと)</td></tr>
+        <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>h0</code> (開始高さ)</td><td>z, t (part ごと)</td></tr>
       </table>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
@@ -268,13 +268,13 @@ const SAMPLES = {
     "revolve:",
     "  h_max: 20",
     "  r: 12",
-    "  r_in: max(8, 12 - zeta)"
+    "  r_in: max(8, 12 - h)"
   ].join("\n"),
   "コップ (revolve・円盤底)": [
     "revolve:",
     "  h_max: 20",
     "  r: 12",
-    "  r_in: 8*min(1, max(0, (zeta - 1)/0.2))",
+    "  r_in: 8*min(1, max(0, (h - 1)/0.2))",
     "",
     "print:",
     "  infill: disk"
@@ -289,8 +289,8 @@ const SAMPLES = {
   "らせん (strand)": [
     "strand:",
     "  h_max: 15",
-    "  x: 13*cos(2*pi*zeta/3)",
-    "  y: 13*sin(2*pi*zeta/3)"
+    "  x: 13*cos(2*pi*h/3)",
+    "  y: 13*sin(2*pi*h/3)"
   ].join("\n"),
   "らせん点列 (points)": helixPointsText(),
   "ツイストタワー (layers)": twistLayersText(),

@@ -21,7 +21,7 @@ from pathlib import Path
 import contour_to_gcode as base
 import onestroke_gcode as ost
 
-RESERVED = {"zeta", "t", "theta", "h", "z"}
+RESERVED = {"z", "t", "theta", "h"}
 MAX_EXPAND_DEPTH = 10
 
 # キーの種類: "formula" (式として渡す), "num" (その場で評価),

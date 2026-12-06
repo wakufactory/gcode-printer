@@ -7,7 +7,7 @@
   revolve  {"r": "式", "h_max": mm, ...}      回転体 (tube 形式)
   parts    {"parts": [revolve + "at"/"h0", ...]} 配置つき回転体の集合 (layered 専用)
   strand   {"x": "式", "y": "式", "h_max": mm} 1本の上昇曲線
-  curve    {"x": "式", "y": "式", "turns": n}  層レベル zeta の x(zeta), y(zeta)
+  curve    {"x": "式", "y": "式", "turns": n}  層レベル z の x(z), y(z)
 
 生成方式 (--mode):
   spiral   スパイラル一筆書き
@@ -80,18 +80,20 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
     if any(ost._uses_theta(spec.get(k)) for k in
            ("r", "r_in", "exp", "exp_in", "cx", "cy", "rot")):
         return _revolve_at_theta(spec, s, z, n, state, t)
-    env = {"h": z}  # h は z の別名 (高さ mm。curve の h と意味を揃える)
-    r = ost._eval_expr(spec["r"], z, t, env)
-    cx = ost._eval_expr(spec.get("cx", 0), z, t, env)
-    cy = ost._eval_expr(spec.get("cy", 0), z, t, env)
-    rot = ost._eval_expr(spec.get("rot", 0), z, t, env)
-    exp = ost._eval_expr(spec.get("exp", 2), z, t, env)
+    # 式の z は層レベル (高さ / 層高)、h が高さ mm (全形式で共通)
+    level = z / s.layer_height
+    env = {"h": z}
+    r = ost._eval_expr(spec["r"], level, t, env)
+    cx = ost._eval_expr(spec.get("cx", 0), level, t, env)
+    cy = ost._eval_expr(spec.get("cy", 0), level, t, env)
+    rot = ost._eval_expr(spec.get("rot", 0), level, t, env)
+    exp = ost._eval_expr(spec.get("exp", 2), level, t, env)
     # r が 0 に潰れる先端は、内側オフセットで消えない最小の円にする
     r = max(r, 0.3)
     pts = base.superellipse_points(r, r, exp, rot, n)
     layer = {"points": [(x + cx, y + cy) for x, y in pts]}
     if "r_in" in spec:
-        r_in = ost._eval_expr(spec["r_in"], z, t, env)
+        r_in = ost._eval_expr(spec["r_in"], level, t, env)
         if r_in > 0:
             # 合流 (r_in >= r) と、帯が薄すぎてオフセットが潰れる
             # 場合をまとめて、厚みの下限でクランプする
@@ -104,7 +106,7 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
                     state["warned_pinch"] = True
                 r_in = r_in_max
             if r_in > 0:
-                exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t, env)
+                exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), level, t, env)
                 hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
                 layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
     return layer
@@ -121,7 +123,7 @@ def _revolve_at_theta(spec: dict, s: Settings, z: float, n: int,
     中心に来る)。
     """
     def ev(key, default, theta):
-        return ost._eval_expr(spec.get(key, default), z, t,
+        return ost._eval_expr(spec.get(key, default), z / s.layer_height, t,
                               {"theta": theta, "h": z})
 
     pts = []
@@ -192,8 +194,9 @@ def parts_to_layers(spec: dict, s: Settings):
     """配置つき回転体の集合 (parts) → 層ごとの断面列 (layered 専用)。
 
     各 part は revolve と同じキーに加えて "at": [x, y] (配置、
-    既定は原点) と "h0" (開始高さ、既定 0) を持つ。式の zeta と
-    t は part のローカル座標 (zeta - h0 と、その h_max での正規化)。
+    既定は原点) と "h0" (開始高さ、既定 0) を持つ。式の z と
+    t は part のローカル座標 (z は h0 からの層レベル、t は
+    その h_max での正規化)。
     層ごとに、各 part の断面を集めて1層にする: 図形が1つなら
     通常の層、複数なら {"shapes": [...]} の複合層 (エンジン側で
     union され、離れた図形は MultiPolygon として描かれる)。

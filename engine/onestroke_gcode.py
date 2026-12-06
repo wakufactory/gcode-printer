@@ -468,26 +468,26 @@ def _uses_theta(expr) -> bool:
 
 
 def _eval_expr(expr, z: float, t: float, extra: dict | None = None) -> float:
-    """zeta と t (0..1 正規化) を変数とする数式を評価する。
+    """z (層レベル = 高さ / pitch) と t (0..1 正規化) を変数とする数式。
 
-    第2引数の値 (高さ mm や層レベルなど、その形式での掃引量) が
-    式の中では zeta という名前で見える。extra で追加変数も可。
+    第2引数が式の中での z。呼び出し側は全形式で「層レベル」を
+    渡し、高さ mm は extra の h で渡す約束。extra で追加変数も可。
     """
     if isinstance(expr, (int, float)):
         return float(expr)
     if "?" in expr:
         expr = _translate_ternary(expr)
     ns = dict(_EXPR_NS)
-    ns.update({"zeta": z, "t": t})
+    ns.update({"z": z, "t": t})
     if extra:
         ns.update(extra)
     try:
         return float(eval(expr, {"__builtins__": {}}, ns))  # noqa: S307 (自分の式のみ)
     except NameError as e:
-        if "'z'" in str(e):
+        if "'zeta'" in str(e):
             raise ValueError(
-                "式の変数 z は zeta に改名されました "
-                "(h は高さ mm の別名として使えます)") from e
+                "式の変数 zeta は廃止されました "
+                "(z = 層レベル、h = 高さ mm を使ってください)") from e
         raise
 
 
@@ -498,7 +498,7 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
     表し、実際の高さは z * pitch (層の厚さ)。[z, z+1] でちょうど
     一周するように x, y を定義すれば、断面は fract(z) の任意関数、
     形状変化は floor(z) や z 自体の任意関数で書ける。
-    式で使える変数: zeta, theta (= 2π*fract(zeta)), h (= zeta*pitch, mm),
+    式で使える変数: z (= 層レベル), theta (= 2π*fract(z)), h (= z*pitch, mm),
     t (= z/turns)。関数: fract, floor, spow (符号つき累乗) ほか。
 
     座標分割は弧長ベース: まず細かく (既定720/周) サンプルして
@@ -704,16 +704,18 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     """parametric 定義 JSON → (points, thicknesses, meta)。
 
     strand 形式: {"x": "式", "y": "式", "h_max": mm, "dz": mm}
-        x=f(zeta), y=g(zeta) の1本の上昇曲線 (らせん・波線など)。
+        x=f(z), y=g(z) の1本の上昇曲線 (らせん・波線など)。
+        式の z は層レベル (高さ / 層高)、h が高さ mm。
         strand は1本線なので土台リングは付けない。
     curve 形式: {"x": "式", "y": "式", "turns": 周数, "steps_per_turn": n}
-        zeta を層レベルとする定義 (整数部=周回、小数部=周内進行、
-        高さ = zeta*pitch)。断面を任意形状にできる一般形。
+        z を層レベルとする定義 (整数部=周回、小数部=周内進行、
+        高さ = z*pitch)。断面を任意形状にできる一般形。
         _load_param_curve を参照。
     tube 形式: {"r": "式", "cx": "式", "cy": "式", "rot": "式(度)",
                 "exp": "式", "h_max": mm, "steps_per_turn": n}
-        断面 (超楕円) のパラメータを zeta の関数で与え、角度方向に
-        1周 = pitch でらせん化する。式では zeta と t (0..1) が使える。
+        断面 (超楕円) のパラメータを z の関数で与え、角度方向に
+        1周 = pitch でらせん化する。式の z は層レベル
+        (高さ / pitch)、h が高さ mm、t は 0..1 の進行度。
         base=True (既定) のとき、demo と同じ3周のリング土台を
         最初の断面に沿って先に描き、タワー最初の1周でオフセットを
         +線幅 → 0 にブレンドして接続する。土台なしは --no-base。
@@ -733,8 +735,8 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         for i in range(n):
             z = h_min + (h_max - h_min) * i / (n - 1)
             t = i / (n - 1)
-            pts.append((_eval_expr(spec["x"], z, t, {"h": z}),
-                        _eval_expr(spec["y"], z, t, {"h": z}), z))
+            pts.append((_eval_expr(spec["x"], z / s.layer_height, t, {"h": z}),
+                        _eval_expr(spec["y"], z / s.layer_height, t, {"h": z}), z))
         # 自由曲線のビードは断面がほぼ円形とみなし、有効厚 = 0.8 * 線幅
         bead = 0.8 * s.line_width
         th = [bead] * (n - 1)
@@ -812,11 +814,11 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         if theta_base:
             r0 = ex0 = rot0 = cx0 = cy0 = 0.0
         else:
-            r0 = _eval_expr(spec.get("r", 16), z0, t0, {"h": z0})
-            ex0 = _eval_expr(spec.get("exp", 2), z0, t0, {"h": z0})
-            rot0 = _eval_expr(spec.get("rot", 0), z0, t0, {"h": z0})
-            cx0 = _eval_expr(spec.get("cx", 0), z0, t0, {"h": z0})
-            cy0 = _eval_expr(spec.get("cy", 0), z0, t0, {"h": z0})
+            r0 = _eval_expr(spec.get("r", 16), z0 / pitch, t0, {"h": z0})
+            ex0 = _eval_expr(spec.get("exp", 2), z0 / pitch, t0, {"h": z0})
+            rot0 = _eval_expr(spec.get("rot", 0), z0 / pitch, t0, {"h": z0})
+            cx0 = _eval_expr(spec.get("cx", 0), z0 / pitch, t0, {"h": z0})
+            cy0 = _eval_expr(spec.get("cy", 0), z0 / pitch, t0, {"h": z0})
         ring_turns = 3
         base_steps = ring_turns * spt
         prev = None
@@ -825,11 +827,11 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
             d = -s.line_width + 2 * s.line_width * step / base_steps
             if theta_base:
                 env = {"theta": theta, "h": z0}
-                rb = _eval_expr(spec.get("r", 16), z0, t0, env)
-                exb = _eval_expr(spec.get("exp", 2), z0, t0, env)
-                rotb = _eval_expr(spec.get("rot", 0), z0, t0, env)
-                cxb = _eval_expr(spec.get("cx", 0), z0, t0, env)
-                cyb = _eval_expr(spec.get("cy", 0), z0, t0, env)
+                rb = _eval_expr(spec.get("r", 16), z0 / pitch, t0, env)
+                exb = _eval_expr(spec.get("exp", 2), z0 / pitch, t0, env)
+                rotb = _eval_expr(spec.get("rot", 0), z0 / pitch, t0, env)
+                cxb = _eval_expr(spec.get("cx", 0), z0 / pitch, t0, env)
+                cyb = _eval_expr(spec.get("cy", 0), z0 / pitch, t0, env)
             else:
                 rb, exb, rotb, cxb, cyb = r0, ex0, rot0, cx0, cy0
             bx, by = superellipse_point(rb, rb, exb, rotb, theta)
@@ -865,11 +867,11 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         t = (zk - z_start) / (h_max - z_start) if h_max > z_start else 0.0
         theta = 2 * math.pi * k / spt
         env = {"theta": theta, "h": zk}
-        r = _eval_expr(spec.get("r", 16), zk, t, env)
-        ex = _eval_expr(spec.get("exp", 2), zk, t, env)
-        rot = _eval_expr(spec.get("rot", 0), zk, t, env)
-        cx = _eval_expr(spec.get("cx", 0), zk, t, env)
-        cy = _eval_expr(spec.get("cy", 0), zk, t, env)
+        r = _eval_expr(spec.get("r", 16), zk / pitch, t, env)
+        ex = _eval_expr(spec.get("exp", 2), zk / pitch, t, env)
+        rot = _eval_expr(spec.get("rot", 0), zk / pitch, t, env)
+        cx = _eval_expr(spec.get("cx", 0), zk / pitch, t, env)
+        cy = _eval_expr(spec.get("cy", 0), zk / pitch, t, env)
         x, y = superellipse_point(r, r, ex, rot, theta)
         if base and k < spt:
             # リング外周 (+lw) から壁の中心線へ最初の1周で寄せる
