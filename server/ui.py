@@ -439,11 +439,14 @@ function stateLabel(st) {
 }
 
 // 経過時間と残り時間の粗い予想。この UI から印刷を開始した
-// 時刻 (t) と、1層目が始まった時刻 (l1) を localStorage に
-// 覚えておく。経過は「準備」(開始→1層目) と「印刷」(1層目→
-// 現在) に分けて表示し、残り時間は印刷側の経過と層の進み
-// 具合だけから比例配分する (準備時間のばらつきを予想に
+// 時刻 (t) と、積層が始まった時刻 (l1) を localStorage に
+// 覚えておく。経過は「準備」(開始→積層開始) と「印刷」(積層
+// 開始→現在) に分けて表示し、残り時間は印刷側の経過と層の
+// 進み具合だけから比例配分する (準備時間のばらつきを予想に
 // 混ぜないため。一時停止の時間は印刷側に含まれる目安)。
+// 積層開始はステージ (stg_cur = 0「積層中」) で判定する。
+// layer_num は準備段階でも 1 になるため、それで判定すると
+// 準備時間が印刷側へ入ってしまう。
 // Studio 等から始めた印刷では出ない
 let printStart = null;
 try {
@@ -460,11 +463,16 @@ function startMatches(st) {
   if (st.subtask_name && printStart.name && st.subtask_name !== printStart.name) return false;
   return (Date.now() - printStart.t) <= 12 * 3600 * 1000;
 }
-// 1層目の開始を検出して l1 に記録する (状態ポーリングから呼ぶ)
+// 積層の開始を検出して l1 に記録する (状態ポーリングから呼ぶ)
 function noteLayerStart(st) {
   if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return;
   if (!startMatches(st) || printStart.l1) return;
-  if (Number(st.layer_num) >= 1) {
+  // ステージが取れる報告では「積層中」(stg_cur = 0) への遷移で
+  // 判定する。ステージが無い報告のときだけ layer_num で代用
+  const hasStage = st.stg_cur != null && st.stg_cur !== "";
+  const layering = hasStage ? Number(st.stg_cur) === 0
+                            : Number(st.layer_num) >= 1;
+  if (layering) {
     printStart.l1 = Date.now();
     savePrintStart();
   }
@@ -490,7 +498,7 @@ function etaText(st) {
   const total = Number(st.total_layer_num), cur = Number(st.layer_num);
   if (!total || !cur || cur >= total) return "";
   if (!startMatches(st) || !printStart.l1) return "";
-  // 残り予想は1層目以降の経過だけから出す (準備時間は混ぜない)
+  // 残り予想は積層開始以降の経過だけから出す (準備時間は混ぜない)
   const elapsed = (Date.now() - printStart.l1) / 1000;
   if (elapsed <= 0) return "";
   const remain = elapsed * (total - cur) / cur;
@@ -618,7 +626,7 @@ async function send(kind) {
     log(JSON.stringify(data.result, null, 2));
     if (kind === "print" && !dry) {
       // 経過表示と残り時間予想の起点として開始時刻を覚える
-      // (l1 は1層目の開始を検出したときに記録する)
+      // (l1 は積層の開始を検出したときに記録する)
       printStart = { t: Date.now(), name: currentJob.name, l1: null };
       savePrintStart();
       setTimeout(refreshStatus, 3000);
