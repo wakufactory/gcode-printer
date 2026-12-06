@@ -189,21 +189,21 @@ parts:
 
 ## print ブロック (生成オプション)
 
-| キー | 種類 | 対応する生成オプション |
+| キー | 種類 | 説明 |
 |---|---|---|
-| mode | 文字列 | spiral / layered (省略時は自動) |
-| pitch | 数値 | スパイラルのピッチ mm |
-| walls | 数値 | 積層型の壁の周数 |
-| infill | 文字列 | none / solid / disk |
-| seam | 文字列 | back / corner |
-| brim | 数値 | ブリム幅 mm |
-| base_grid | 数値 | 土台格子の間隔 mm (spiral では下の2層だけ通常生成し、その上を一筆書きにする。revolve / layers のみ) |
-| speed_factor | 数値 | 速度倍率 |
-| speed_slope | 数値 | 斜面適応減速の最小倍率 |
-| flow_factor | 数値 | 流量倍率 |
-| fade_mm | 数値 | 終端フェード mm |
-| no_base | 真偽 | 土台リングを付けない |
-| absolute | 真偽 | 座標をベッド中心へ寄せない |
+| mode | 文字列 | 生成方式: spiral = 一筆書き / layered = 層ごと。省略時は自動 (layers・parts と穴つき revolve は layered、それ以外は spiral) |
+| pitch | 数値 | spiral の1周あたりの上昇量 mm。層高と独立で、急な斜面では小さくすると横ずれが減る。既定はテンプレートの層高 |
+| walls | 数値 | layered の壁の周数。既定 1 |
+| infill | 文字列 | layered の中埋め: none = 壁のみ / solid = 全層 ±45° ハッチ / disk = 穴のない層だけハッチ (平らな底用)。既定 none |
+| seam | 文字列 | layered のシーム (つなぎ目) 位置: back = 奥 (-Y) / corner = 左下の角。既定 back |
+| brim | 数値 | 初層の外側に広げるブリム幅 mm (layered のみ)。既定 0 (なし) |
+| base_grid | 数値 | 土台格子の間隔 mm。初めの2層に外形いっぱいの格子を引く。spiral では下の2層だけ通常生成し、その上を一筆書きにする (revolve / layers のみ)。既定 0 (なし) |
+| speed_factor | 数値 | 速度全体への倍率。既定 1 |
+| speed_slope | 数値 | spiral の斜面適応減速の下限倍率。横ずれが大きい区間だけ速度をこの倍率まで落とす。省略時は無効 |
+| flow_factor | 数値 | 流量 (フロー比) への倍率。既定 1 |
+| fade_mm | 数値 | spiral の終端で押し出しを 0 へ絞る長さ mm。既定 10 |
+| no_base | 真偽 | spiral の土台リングを付けない。true のとき最初の1周は平らな初層になる。既定 false |
+| absolute | 真偽 | 座標をベッド中心へ寄せず、モデルの座標をそのまま使う。既定 false |
 
 ## マクロ
 

@@ -133,7 +133,22 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <li><code>z, t, theta, h</code> は予約語で、変数名には使えません</li>
       </ul>
       <h4>print ブロック (生成オプション)</h4>
-      <p><code>mode</code> (spiral / layered) / <code>walls</code> / <code>infill</code> (none / solid / disk) / <code>seam</code> (back / corner) / <code>pitch</code> / <code>brim</code> / <code>base_grid</code> / <code>speed_factor</code> / <code>speed_slope</code> / <code>flow_factor</code> / <code>fade_mm</code> / <code>no_base</code> (true / false)</p>
+      <table>
+        <tr><th>キー</th><th>説明</th></tr>
+        <tr><td><code>mode</code></td><td>生成方式: spiral = 一筆書き / layered = 層ごと。省略時は自動 (layers・parts と穴つき revolve は layered、それ以外は spiral)</td></tr>
+        <tr><td><code>pitch</code></td><td>spiral の1周あたりの上昇量 mm (層高と独立。急な斜面では小さくすると横ずれが減る)。既定はテンプレートの層高</td></tr>
+        <tr><td><code>walls</code></td><td>layered の壁の周数。既定 1</td></tr>
+        <tr><td><code>infill</code></td><td>layered の中埋め: none = 壁のみ / solid = 全層 ±45° ハッチ / disk = 穴のない層だけハッチ (平らな底用)。既定 none</td></tr>
+        <tr><td><code>seam</code></td><td>layered のシーム (つなぎ目) 位置: back = 奥 (-Y) / corner = 左下の角。既定 back</td></tr>
+        <tr><td><code>brim</code></td><td>初層の外側に広げるブリム幅 mm (layered のみ)。既定 0 (なし)</td></tr>
+        <tr><td><code>base_grid</code></td><td>土台格子の間隔 mm。初めの2層に外形いっぱいの格子を引く。spiral では下の2層だけ通常生成し、その上を一筆書きにする (revolve / layers のみ)。既定 0 (なし)</td></tr>
+        <tr><td><code>speed_factor</code></td><td>速度全体への倍率。既定 1</td></tr>
+        <tr><td><code>speed_slope</code></td><td>spiral の斜面適応減速の下限倍率。横ずれが大きい区間だけ速度をこの倍率まで落とす。省略時は無効</td></tr>
+        <tr><td><code>flow_factor</code></td><td>流量 (フロー比) への倍率。既定 1</td></tr>
+        <tr><td><code>fade_mm</code></td><td>spiral の終端で押し出しを 0 へ絞る長さ mm。既定 10</td></tr>
+        <tr><td><code>no_base</code></td><td>spiral の土台リングを付けない (true)。最初の1周は平らな初層になる。既定 false</td></tr>
+        <tr><td><code>absolute</code></td><td>座標をベッド中心へ寄せず、モデルの座標をそのまま使う (true)。既定 false</td></tr>
+      </table>
     </details>
   </section>
 
