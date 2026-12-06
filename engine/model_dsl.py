@@ -32,7 +32,7 @@ MODEL_KEYS = {
                 "exp_in": "formula", "cx": "formula", "cy": "formula",
                 "rot": "formula"},
     "curve": {"turns": "num", "x": "formula", "y": "formula"},
-    "strand": {"z_max": "num", "x": "formula", "y": "formula"},
+    "strand": {"z_max": "num", "dz": "num", "x": "formula", "y": "formula"},
 }
 REQUIRED_KEYS = {"revolve": ("z_max", "r"), "curve": ("turns", "x", "y"),
                  "strand": ("z_max", "x", "y")}

@@ -119,7 +119,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <tr><th>種類</th><th>キー</th><th>式の変数</th></tr>
         <tr><td><code>revolve</code> 回転体</td><td>z_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg</td><td>z, t</td></tr>
         <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須)</td><td>z, theta, h, t</td></tr>
-        <tr><td><code>strand</code> 上昇曲線</td><td>z_max (必須), x, y (式・必須)</td><td>z, t</td></tr>
+        <tr><td><code>strand</code> 上昇曲線</td><td>z_max (必須), x, y (式・必須), dz (z 刻み mm・任意)</td><td>z, t</td></tr>
         <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
         <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
         <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>z0</code> (開始高さ)</td><td>z, t (part ごと)</td></tr>
