@@ -719,20 +719,62 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
             pts.append((_eval_expr(spec["x"], z, t),
                         _eval_expr(spec["y"], z, t), z))
         # 自由曲線のビードは断面がほぼ円形とみなし、有効厚 = 0.8 * 線幅
-        th = [0.8 * s.line_width] * (n - 1)
-        # 傾きチェック: |(dx,dy)/dz| が大きい = 横に寝た曲線で、下に
-        # 支えがないまま空中を進むことになる (目安は 1 = 45°)
-        max_slope = 0.0
-        for i in range(n - 1):
-            dz_i = pts[i + 1][2] - pts[i][2]
-            if dz_i > 0:
-                max_slope = max(max_slope, math.hypot(
-                    pts[i + 1][0] - pts[i][0],
-                    pts[i + 1][1] - pts[i][1]) / dz_i)
-        if max_slope > 1.0:
-            print(f"warning: strand の最大傾き |(dx,dy)/dz| = {max_slope:.2f} "
-                  f"(> 1.0 = 45°)。コイル状に自分の前の周へ乗る形でない"
-                  f"場合、下に支えがなく垂れる恐れがあります")
+        bead = 0.8 * s.line_width
+        th = [bead] * (n - 1)
+        # 支えチェック: 各点が下のビードに乗っているかを見る。
+        # (a) 局所の傾き |(dx,dy)/dz| <= 1 なら、斜めの積み重ね
+        #     として自分の直前の区間に乗る
+        # (b) 傾きが大きい区間 (コイルなど) は、前の周が真下に
+        #     ある (横ずれ <= 線幅/2、真下 0.25〜1.5 ビード厚)
+        #     ときに乗る
+        # 傾きだけを見ると、前の周に乗って積層できる細かいコイル
+        # でも警告が出てしまう。どちらでも支えられない区間が
+        # 2 mm 以上続いたときだけ警告する
+        tol_xy = 0.5 * s.line_width
+        cum = [0.0] * n
+        for i in range(1, n):
+            cum[i] = cum[i - 1] + math.dist(pts[i - 1], pts[i])
+        grid: dict = {}
+        worst = 0.0
+        run_from = None
+        for i in range(n):
+            x, y, z = pts[i]
+            sup = z <= s.first_layer_height + bead
+            if not sup and i > 0:
+                dz_j = pts[i][2] - pts[i - 1][2]
+                if dz_j > 0 and math.hypot(pts[i][0] - pts[i - 1][0],
+                                           pts[i][1] - pts[i - 1][1]) <= dz_j:
+                    sup = True
+            if not sup:
+                gx, gy = math.floor(x / tol_xy), math.floor(y / tol_xy)
+                for ax in (gx - 1, gx, gx + 1):
+                    for ay in (gy - 1, gy, gy + 1):
+                        for (j, jx, jy, jz) in reversed(grid.get((ax, ay), [])):
+                            if z - jz > 1.5 * bead:
+                                break
+                            if (cum[i] - cum[j] >= 1.5
+                                    and z - jz >= 0.25 * bead
+                                    and math.hypot(x - jx, y - jy) <= tol_xy):
+                                sup = True
+                                break
+                        if sup:
+                            break
+                    if sup:
+                        break
+            if sup:
+                if run_from is not None:
+                    worst = max(worst, cum[i] - cum[run_from])
+                    run_from = None
+            elif run_from is None:
+                run_from = i
+            grid.setdefault((math.floor(x / tol_xy),
+                             math.floor(y / tol_xy)),
+                            []).append((i, x, y, z))
+        if run_from is not None:
+            worst = max(worst, cum[n - 1] - cum[run_from])
+        if worst > 2.0:
+            print(f"warning: strand に下の支えがない区間が最大 "
+                  f"{worst:.1f}mm あります。垂れる恐れがあります")
         return pts, th, {}
     # tube 形式
     spt = int(spec.get("steps_per_turn", 120))
