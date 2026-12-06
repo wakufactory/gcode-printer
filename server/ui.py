@@ -105,11 +105,11 @@ UI_HTML = r"""<!DOCTYPE html>
       <p>1行1文。<code>#</code> 以降はコメント。ブロックはインデントで表します。行末に <code>\</code> を置くと次の行に継続できます。モデルはファイルに1つだけ。全文は <a href="/MODEL_DSL.md" target="_blank" rel="noopener">MODEL_DSL.md</a>。</p>
       <h4>変数とマクロ</h4>
       <pre>height = 20            # 定数変数 (その場で評価)
-floor(z) = z &lt; 1 ? 0 : 8   # 式マクロ (1行関数)
+floor(v) = v &lt; 1 ? 0 : 8   # 式マクロ (1行関数)
 
 def cup(r, rin, hgt):  # ブロックマクロ
   revolve:
-    z_max: hgt
+    h_max: hgt
     r: r
     r_in: rin
 
@@ -117,12 +117,12 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       <h4>モデルブロック</h4>
       <table>
         <tr><th>種類</th><th>キー</th><th>式の変数</th></tr>
-        <tr><td><code>revolve</code> 回転体</td><td>z_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg (layered 用), steps_per_turn (spiral 用)</td><td>z, h, t, theta</td></tr>
-        <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須), dense_per_turn, seg_len</td><td>z, theta, h, t</td></tr>
-        <tr><td><code>strand</code> 上昇曲線</td><td>z_max (必須), x, y (式・必須), dz (z 刻み mm・任意), z_min (開始高さ・任意)</td><td>z, h, t</td></tr>
+        <tr><td><code>revolve</code> 回転体</td><td>h_max (必須), r (式・必須), r_in, exp, exp_in, cx, cy, rot, seg (layered 用), steps_per_turn (spiral 用)</td><td>zeta, h, t, theta</td></tr>
+        <tr><td><code>curve</code> 閉曲線</td><td>turns (必須), x, y (式・必須), dense_per_turn, seg_len</td><td>zeta, theta, h, t</td></tr>
+        <tr><td><code>strand</code> 上昇曲線</td><td>h_max (必須), x, y (式・必須), dz (高さ刻み mm・任意), h_min (開始高さ・任意)</td><td>zeta, h, t</td></tr>
         <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
         <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
-        <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>z0</code> (開始高さ)</td><td>z, t (part ごと)</td></tr>
+        <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>h0</code> (開始高さ)</td><td>zeta, t (part ごと)</td></tr>
       </table>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
@@ -237,7 +237,7 @@ const SAMPLES = {
     "",
     "def cup(r, rin, hgt):",
     "  revolve:",
-    "    z_max: hgt",
+    "    h_max: hgt",
     "    r: r",
     "    r_in: rin",
     "",
@@ -255,42 +255,42 @@ const SAMPLES = {
   ].join("\n"),
   "コップ (revolve)": [
     "revolve:",
-    "  z_max: 30",
+    "  h_max: 30",
     "  r: 12 + 3*sin(t*pi)"
   ].join("\n"),
   "パイプ (revolve・穴つき)": [
     "revolve:",
-    "  z_max: 20",
+    "  h_max: 20",
     "  r: 12",
     "  r_in: 8"
   ].join("\n"),
   "コップ (revolve・合流底)": [
     "revolve:",
-    "  z_max: 20",
+    "  h_max: 20",
     "  r: 12",
-    "  r_in: max(8, 12 - z)"
+    "  r_in: max(8, 12 - zeta)"
   ].join("\n"),
   "コップ (revolve・円盤底)": [
     "revolve:",
-    "  z_max: 20",
+    "  h_max: 20",
     "  r: 12",
-    "  r_in: 8*min(1, max(0, (z - 1)/0.2))",
+    "  r_in: 8*min(1, max(0, (zeta - 1)/0.2))",
     "",
     "print:",
     "  infill: disk"
   ].join("\n"),
   "ねじれ柱 (revolve)": [
     "revolve:",
-    "  z_max: 25",
+    "  h_max: 25",
     "  r: 13",
     "  exp: 4",
     "  rot: 90*t"
   ].join("\n"),
   "らせん (strand)": [
     "strand:",
-    "  z_max: 15",
-    "  x: 13*cos(2*pi*z/3)",
-    "  y: 13*sin(2*pi*z/3)"
+    "  h_max: 15",
+    "  x: 13*cos(2*pi*zeta/3)",
+    "  y: 13*sin(2*pi*zeta/3)"
   ].join("\n"),
   "らせん点列 (points)": helixPointsText(),
   "ツイストタワー (layers)": twistLayersText(),
@@ -299,12 +299,12 @@ const SAMPLES = {
     "parts:",
     "  revolve:",
     "    at: 18, 0",
-    "    z_max: 12",
+    "    h_max: 12",
     "    r: 7",
     "    r_in: 4",
     "  revolve:",
     "    at: -18, 0",
-    "    z_max: 20",
+    "    h_max: 20",
     "    r: 9"
   ].join("\n")
 };

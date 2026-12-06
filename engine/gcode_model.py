@@ -4,10 +4,10 @@
 入力 (JSON の内容から自動判別、"type" で明示も可):
   points   {"points": [[x,y,z], ...]}        3D 点列 (一筆書きパス)
   layers   {"layers": [{"points": [[x,y],...]}, ...]}  層ごとの輪郭
-  revolve  {"r": "式", "z_max": mm, ...}      回転体 (tube 形式)
-  parts    {"parts": [revolve + "at"/"z0", ...]} 配置つき回転体の集合 (layered 専用)
-  strand   {"x": "式", "y": "式", "z_max": mm} 1本の上昇曲線
-  curve    {"x": "式", "y": "式", "turns": n}  層レベル z の x(z), y(z)
+  revolve  {"r": "式", "h_max": mm, ...}      回転体 (tube 形式)
+  parts    {"parts": [revolve + "at"/"h0", ...]} 配置つき回転体の集合 (layered 専用)
+  strand   {"x": "式", "y": "式", "h_max": mm} 1本の上昇曲線
+  curve    {"x": "式", "y": "式", "turns": n}  層レベル zeta の x(zeta), y(zeta)
 
 生成方式 (--mode):
   spiral   スパイラル一筆書き
@@ -75,8 +75,8 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
 
     式が theta (円周方向の角) を使う場合は _revolve_at_theta へ
     回す。使わない場合は従来どおり層ごとに1回だけ評価する。"""
-    z_max = float(spec["z_max"])
-    t = z / z_max if z_max else 0.0
+    h_max = float(spec["h_max"])
+    t = z / h_max if h_max else 0.0
     if any(ost._uses_theta(spec.get(k)) for k in
            ("r", "r_in", "exp", "exp_in", "cx", "cy", "rot")):
         return _revolve_at_theta(spec, s, z, n, state, t)
@@ -177,9 +177,9 @@ def revolve_to_layers(spec: dict, s: Settings, n: int = 128):
                          オフセット後の2ループがほぼ重なり、実質
                          1本の壁としてつながる (警告を1回出す)
     """
-    z_max = float(spec["z_max"])
+    h_max = float(spec["h_max"])
     n = int(float(spec.get("seg") or n))
-    count = max(1, round(z_max / s.layer_height))
+    count = max(1, round(h_max / s.layer_height))
     state: dict = {}
     layers = []
     for i in range(count):
@@ -192,15 +192,15 @@ def parts_to_layers(spec: dict, s: Settings):
     """配置つき回転体の集合 (parts) → 層ごとの断面列 (layered 専用)。
 
     各 part は revolve と同じキーに加えて "at": [x, y] (配置、
-    既定は原点) と "z0" (開始高さ、既定 0) を持つ。式の z と t は
-    part のローカル座標 (z - z0 と、その z_max での正規化)。
+    既定は原点) と "h0" (開始高さ、既定 0) を持つ。式の zeta と
+    t は part のローカル座標 (zeta - h0 と、その h_max での正規化)。
     層ごとに、各 part の断面を集めて1層にする: 図形が1つなら
     通常の層、複数なら {"shapes": [...]} の複合層 (エンジン側で
     union され、離れた図形は MultiPolygon として描かれる)。
     どの part も無い高さは空の複合層になる。
     """
     parts = spec["parts"]
-    total = max(float(p.get("z0", 0)) + float(p["z_max"]) for p in parts)
+    total = max(float(p.get("h0", 0)) + float(p["h_max"]) for p in parts)
     count = max(1, round(total / s.layer_height))
     states = [dict() for _ in parts]
     ns = [int(float(p.get("seg") or 128)) for p in parts]
@@ -209,11 +209,11 @@ def parts_to_layers(spec: dict, s: Settings):
         z = s.first_layer_height + i * s.layer_height
         shapes = []
         for p, state, n in zip(parts, states, ns):
-            z0 = float(p.get("z0", 0))
-            lz = z - z0
-            # 層の z はその層の上面。上面が z0 ちょうどの層はまだ
+            h0 = float(p.get("h0", 0))
+            lz = z - h0
+            # 層の z はその層の上面。上面が h0 ちょうどの層はまだ
             # part の下側なので含めない (lz > 0 の層から)
-            if lz < 1e-9 or lz > float(p["z_max"]) + 1e-9:
+            if lz < 1e-9 or lz > float(p["h_max"]) + 1e-9:
                 continue
             layer = _revolve_at(p, s, lz, n, state)
             at = list(p.get("at") or (0, 0))

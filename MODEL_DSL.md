@@ -17,12 +17,12 @@ height = 20
 wall = 4
 
 # 式マクロ (1行関数)
-floor_t(z) = (wall - 4) + 4 * min(1, max(0, (z - 1) / 0.2))
+floor_t(v) = (wall - 4) + 4 * min(1, max(0, (v - 1) / 0.2))
 
 revolve:
-  z_max: height
+  h_max: height
   r: 12
-  r_in: floor_t(z)
+  r_in: floor_t(zeta)
 
 print:
   infill: disk
@@ -32,7 +32,7 @@ print:
 ```
 def pipe(r, rin, height):
   revolve:
-    z_max: height
+    h_max: height
     r: r
     r_in: rin
 
@@ -64,10 +64,10 @@ model: pipe(12, 8, 20)
 
 ブロック内の `キー: 値` は、キーによって解釈が決まります。
 
-- **式キー** (r, r_in, x, y など): 値は z や t を含む式として
+- **式キー** (r, r_in, x, y など): 値は zeta や t を含む式として
   エンジンに渡ります。定数変数と式マクロは、渡す前にテキスト
   展開されます。展開した結果が単なる数値なら数値になります。
-- **数値キー** (z_max, turns など): その場で評価して数値にします。
+- **数値キー** (h_max, turns など): その場で評価して数値にします。
   定数変数と式マクロ (呼び出し) が使えます。
 - **文字列キー** (mode, infill, seam): 裸の単語をそのまま文字列
   として渡します。
@@ -75,8 +75,9 @@ model: pipe(12, 8, 20)
 
 式で使える名前はエンジンと同じです: math 関数 (sin, cos, sqrt,
 floor, ...)、pi、min / max / abs / fract / spow。
-`z`, `t`, `theta`, `h` は式の変数として予約されており、
-定数変数の名前に使えません。
+`zeta`, `t`, `theta`, `h` は式の変数として予約されており、
+定数変数の名前に使えません (旧名の `z` も、式の変数としては
+廃止されましたが、名前の衝突を避けるため予約のままです)。
 
 ## 式の仕様
 
@@ -97,7 +98,7 @@ floor, ...)、pi、min / max / abs / fract / spow。
 
 | キー | 種類 | 意味 |
 |---|---|---|
-| z_max | 数値 | 高さ (必須) |
+| h_max | 数値 | 高さ (必須) |
 | seg | 数値 | 円周分割数 (layered 用、既定 128) |
 | steps_per_turn | 数値 | spiral 本体の円周分割数 (既定 120) |
 | r | 式 | 外側半径 (必須) |
@@ -106,11 +107,11 @@ floor, ...)、pi、min / max / abs / fract / spow。
 | cx, cy | 式 | 中心の移動 |
 | rot | 式 | 回転 (度) |
 
-式の変数: z = 高さ (mm)、h = 高さ (z と同じ値。curve の h と
-意味を揃えた別名)、t = z / z_max、theta = 円周方向の角
+式の変数: zeta = 高さ (mm)、h = 高さ (zeta と同じ値)、
+t = zeta / h_max、theta = 円周方向の角
 (ラジアン、0 = +X 方向、反時計回り)。theta を使うと半径や
 指数を円周方向に変えられます (例: `r: 10 + 2*sin(3*theta)`
-で3弁の断面、`r: 10 + 2*sin(3*theta - 4*z)` でねじれた溝)。
+で3弁の断面、`r: 10 + 2*sin(3*theta - 4*zeta)` でねじれた溝)。
 layered では theta は断面内の角 (0..2π)、spiral では累積角
 (1周ごとに 2π 増えます)。rot は theta の後に断面全体の回転
 として効きます。
@@ -124,20 +125,20 @@ layered では theta は断面内の角 (0..2π)、spiral では累積角
 | seg_len | 数値 | 最終パスへ間引くときの弦の長さ mm (既定 0.8) |
 | x, y | 式 | 閉曲線 (必須) |
 
-式の変数: z = 層レベル、theta = 周方向の角度、h = 高さ (mm)、
+式の変数: zeta = 層レベル、theta = 周方向の角度、h = 高さ (mm)、
 t = 進行度。
 
 ### strand (1本の上昇曲線)
 
 | キー | 種類 | 意味 |
 |---|---|---|
-| z_max | 数値 | 高さ (必須) |
-| dz | 数値 | 点列の z 刻み mm (省略時は 0.02)。t の分割数は (z_max − z_min) / dz になる |
-| z_min | 数値 | 開始高さ mm (省略時は初層高 0.2) |
+| h_max | 数値 | 高さ (必須) |
+| dz | 数値 | 点列の高さ刻み mm (省略時は 0.02)。t の分割数は (h_max − h_min) / dz になる |
+| h_min | 数値 | 開始高さ mm (省略時は初層高 0.2) |
 | x, y | 式 | 曲線 (必須) |
 
-式の変数: z = 高さ (mm)、h = 高さ (z と同じ値)、
-t = (z − z_min) / (z_max − z_min)。
+式の変数: zeta = 高さ (mm)、h = 高さ (zeta と同じ値)、
+t = (zeta − h_min) / (h_max − h_min)。
 
 ### points (3D点列)
 
@@ -180,10 +181,10 @@ layers:
 同じキーに加えて、次の2つを持てます。
 
 - `at: x, y` — 配置位置 (原点からのオフセット。既定は 0, 0)
-- `z0: 高さ` — 開始高さ (既定は 0)。他の part の上に重ねるときに使う
+- `h0: 高さ` — 開始高さ (既定は 0)。他の part の上に重ねるときに使う
 
-式の `z` と `t` は part ごとのローカル座標です (`z` は z0 からの
-高さ、`t` はその part の z_max で正規化)。層ごとに各 part の断面を
+式の `zeta` と `t` は part ごとのローカル座標です (`zeta` は h0
+からの高さ、`t` はその part の h_max で正規化)。層ごとに各 part の断面を
 集めて1層にします。重なった図形は合体し、離れた図形はそのまま
 複数形として描かれます。layered 専用です (spiral では出せません)。
 
@@ -191,12 +192,12 @@ layers:
 parts:
   revolve:
     at: 18, 0
-    z_max: 12
+    h_max: 12
     r: 7
     r_in: 4
   revolve:
     at: -18, 0
-    z_max: 20
+    h_max: 20
     r: 9
 ```
 
@@ -229,7 +230,7 @@ parts:
 ```
 def taper(r0, r1, height):
   revolve:
-    z_max: height
+    h_max: height
     r: r0 + (r1 - r0) * t
 
 model: taper(14, 8, 30)

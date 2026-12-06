@@ -468,16 +468,27 @@ def _uses_theta(expr) -> bool:
 
 
 def _eval_expr(expr, z: float, t: float, extra: dict | None = None) -> float:
-    """z と t (0..1 正規化) を変数とする数式を評価する。extra で追加変数も可。"""
+    """zeta と t (0..1 正規化) を変数とする数式を評価する。
+
+    第2引数の値 (高さ mm や層レベルなど、その形式での掃引量) が
+    式の中では zeta という名前で見える。extra で追加変数も可。
+    """
     if isinstance(expr, (int, float)):
         return float(expr)
     if "?" in expr:
         expr = _translate_ternary(expr)
     ns = dict(_EXPR_NS)
-    ns.update({"z": z, "t": t})
+    ns.update({"zeta": z, "t": t})
     if extra:
         ns.update(extra)
-    return float(eval(expr, {"__builtins__": {}}, ns))  # noqa: S307 (自分の式のみ)
+    try:
+        return float(eval(expr, {"__builtins__": {}}, ns))  # noqa: S307 (自分の式のみ)
+    except NameError as e:
+        if "'z'" in str(e):
+            raise ValueError(
+                "式の変数 z は zeta に改名されました "
+                "(h は高さ mm の別名として使えます)") from e
+        raise
 
 
 def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
@@ -487,7 +498,7 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
     表し、実際の高さは z * pitch (層の厚さ)。[z, z+1] でちょうど
     一周するように x, y を定義すれば、断面は fract(z) の任意関数、
     形状変化は floor(z) や z 自体の任意関数で書ける。
-    式で使える変数: z, theta (= 2π*fract(z)), h (= z*pitch, mm),
+    式で使える変数: zeta, theta (= 2π*fract(zeta)), h (= zeta*pitch, mm),
     t (= z/turns)。関数: fract, floor, spow (符号つき累乗) ほか。
 
     座標分割は弧長ベース: まず細かく (既定720/周) サンプルして
@@ -692,17 +703,17 @@ def _load_param_curve(spec: dict, s: Settings, pitch: float, base: bool):
 def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     """parametric 定義 JSON → (points, thicknesses, meta)。
 
-    strand 形式: {"x": "式", "y": "式", "z_max": mm, "dz": mm}
-        x=f(z), y=g(z) の1本の上昇曲線 (らせん・波線など)。
+    strand 形式: {"x": "式", "y": "式", "h_max": mm, "dz": mm}
+        x=f(zeta), y=g(zeta) の1本の上昇曲線 (らせん・波線など)。
         strand は1本線なので土台リングは付けない。
     curve 形式: {"x": "式", "y": "式", "turns": 周数, "steps_per_turn": n}
-        z を層レベルとする定義 (整数部=周回、小数部=周内進行、
-        高さ = z*pitch)。断面を任意形状にできる一般形。
+        zeta を層レベルとする定義 (整数部=周回、小数部=周内進行、
+        高さ = zeta*pitch)。断面を任意形状にできる一般形。
         _load_param_curve を参照。
     tube 形式: {"r": "式", "cx": "式", "cy": "式", "rot": "式(度)",
-                "exp": "式", "z_max": mm, "steps_per_turn": n}
-        断面 (超楕円) のパラメータを z の関数で与え、角度方向に
-        1周 = pitch でらせん化する。式では z と t (0..1) が使える。
+                "exp": "式", "h_max": mm, "steps_per_turn": n}
+        断面 (超楕円) のパラメータを zeta の関数で与え、角度方向に
+        1周 = pitch でらせん化する。式では zeta と t (0..1) が使える。
         base=True (既定) のとき、demo と同じ3周のリング土台を
         最初の断面に沿って先に描き、タワー最初の1周でオフセットを
         +線幅 → 0 にブレンドして接続する。土台なしは --no-base。
@@ -713,14 +724,14 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     spec = json.loads(path.read_text(encoding="utf-8"))
     if "x" in spec and "y" in spec and "turns" in spec:
         return _load_param_curve(spec, s, pitch, base)
-    z_max = float(spec["z_max"])
+    h_max = float(spec["h_max"])
     if "x" in spec and "y" in spec:
         dz = float(spec.get("dz", 0.02))
-        z_min = float(spec.get("z_min", s.first_layer_height))
-        n = max(2, int(round((z_max - z_min) / dz)) + 1)
+        h_min = float(spec.get("h_min", s.first_layer_height))
+        n = max(2, int(round((h_max - h_min) / dz)) + 1)
         pts = []
         for i in range(n):
-            z = z_min + (z_max - z_min) * i / (n - 1)
+            z = h_min + (h_max - h_min) * i / (n - 1)
             t = i / (n - 1)
             pts.append((_eval_expr(spec["x"], z, t, {"h": z}),
                         _eval_expr(spec["y"], z, t, {"h": z}), z))
@@ -836,7 +847,7 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     zs = [z_start]
     z = z_start
     step = 0
-    while z < z_max:
+    while z < h_max:
         turn = step / spt
         if base:
             factor = _smoothstep(turn / ramp_turns)
@@ -851,7 +862,7 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
     tower = []
     for k in range(total + 1):
         zk = zs[k]
-        t = (zk - z_start) / (z_max - z_start) if z_max > z_start else 0.0
+        t = (zk - z_start) / (h_max - z_start) if h_max > z_start else 0.0
         theta = 2 * math.pi * k / spt
         env = {"theta": theta, "h": zk}
         r = _eval_expr(spec.get("r", 16), zk, t, env)

@@ -21,23 +21,23 @@ from pathlib import Path
 import contour_to_gcode as base
 import onestroke_gcode as ost
 
-RESERVED = {"z", "t", "theta", "h"}
+RESERVED = {"zeta", "t", "theta", "h", "z"}
 MAX_EXPAND_DEPTH = 10
 
 # キーの種類: "formula" (式として渡す), "num" (その場で評価),
 # "str" (裸の単語), "bool" (true/false)
 MODEL_KEYS = {
-    "revolve": {"z_max": "num", "seg": "num", "steps_per_turn": "num",
+    "revolve": {"h_max": "num", "seg": "num", "steps_per_turn": "num",
                 "r": "formula", "r_in": "formula", "exp": "formula",
                 "exp_in": "formula", "cx": "formula", "cy": "formula",
                 "rot": "formula"},
     "curve": {"turns": "num", "dense_per_turn": "num", "seg_len": "num",
               "x": "formula", "y": "formula"},
-    "strand": {"z_max": "num", "dz": "num", "z_min": "num",
+    "strand": {"h_max": "num", "dz": "num", "h_min": "num",
                "x": "formula", "y": "formula"},
 }
-REQUIRED_KEYS = {"revolve": ("z_max", "r"), "curve": ("turns", "x", "y"),
-                 "strand": ("z_max", "x", "y")}
+REQUIRED_KEYS = {"revolve": ("h_max", "r"), "curve": ("turns", "x", "y"),
+                 "strand": ("h_max", "x", "y")}
 PRINT_KEYS = {"mode": "str", "infill": "str", "seam": "str",
               "pitch": "num", "walls": "num", "brim": "num",
               "base_grid": "num", "speed_factor": "num",
@@ -432,7 +432,7 @@ def _parse_parts(body, ctx: Context) -> dict:
                 raise _err(lineno, "parts の先頭は revolve: ブロックです")
             cur[1].append((lineno, ind, text))
     table = dict(MODEL_KEYS["revolve"])
-    table["z0"] = "num"
+    table["h0"] = "num"
     parts = []
     for _head_lineno, fields in groups:
         part: dict = {}
