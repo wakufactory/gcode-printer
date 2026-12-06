@@ -71,9 +71,15 @@ def detect_type(data) -> str:
 def _revolve_at(spec: dict, s: Settings, z: float, n: int,
                 state: dict) -> dict:
     """回転体 spec を高さ z (その part のローカル座標) でサンプルした
-    1層分の断面を返す。state は合流警告を1回だけ出すための保持用。"""
+    1層分の断面を返す。state は合流警告を1回だけ出すための保持用。
+
+    式が theta (円周方向の角) を使う場合は _revolve_at_theta へ
+    回す。使わない場合は従来どおり層ごとに1回だけ評価する。"""
     z_max = float(spec["z_max"])
     t = z / z_max if z_max else 0.0
+    if any(ost._uses_theta(spec.get(k)) for k in
+           ("r", "r_in", "exp", "exp_in", "cx", "cy", "rot")):
+        return _revolve_at_theta(spec, s, z, n, state, t)
     r = ost._eval_expr(spec["r"], z, t)
     cx = ost._eval_expr(spec.get("cx", 0), z, t)
     cy = ost._eval_expr(spec.get("cy", 0), z, t)
@@ -100,6 +106,57 @@ def _revolve_at(spec: dict, s: Settings, z: float, n: int,
                 exp_in = ost._eval_expr(spec.get("exp_in", spec.get("exp", 2)), z, t)
                 hole = base.superellipse_points(r_in, r_in, exp_in, rot, n)
                 layer["holes"] = [[(x + cx, y + cy) for x, y in hole]]
+    return layer
+
+
+def _revolve_at_theta(spec: dict, s: Settings, z: float, n: int,
+                      state: dict, t: float) -> dict:
+    """theta を使う式がある場合の断面サンプル (点ごとに式を評価)。
+
+    theta は断面内の角 (ラジアン、0 = +X 方向、反時計回り、
+    0..2π)。rot は従来どおり断面全体の回転として、各点の
+    superellipse 計算の中で theta の後に効く。r_in の合流
+    クランプも点ごとに適用する (r_in <= 0 の点では穴の境界が
+    中心に来る)。
+    """
+    def ev(key, default, theta):
+        return ost._eval_expr(spec.get(key, default), z, t,
+                              {"theta": theta})
+
+    pts = []
+    hole = []
+    any_hole = False
+    for k in range(n):
+        theta = 2 * math.pi * k / n
+        r = max(ev("r", 0, theta), 0.3)
+        ex = ev("exp", 2, theta)
+        rot = ev("rot", 0, theta)
+        cx = ev("cx", 0, theta)
+        cy = ev("cy", 0, theta)
+        x, y = ost.superellipse_point(r, r, ex, rot, theta)
+        pts.append((x + cx, y + cy))
+        if "r_in" in spec:
+            r_in = ev("r_in", 0, theta)
+            hp = (cx, cy)
+            if r_in > 0:
+                any_hole = True
+                r_in_max = r - 1.2 * s.line_width
+                if r_in > r_in_max:
+                    if not state.get("warned_pinch"):
+                        print("warning: r_in が r に近い/超える層があるため、"
+                              "帯の厚みを 1.2×線幅にクランプしました "
+                              "(外壁と内壁が合流する層として扱います)")
+                        state["warned_pinch"] = True
+                    r_in = r_in_max
+                if r_in > 0:
+                    ex_in = ev("exp_in", spec.get("exp", 2), theta)
+                    hx, hy = ost.superellipse_point(r_in, r_in, ex_in,
+                                                    rot, theta)
+                    hp = (hx + cx, hy + cy)
+            hole.append(hp)
+    layer = {"points": pts}
+    if "r_in" in spec and any_hole:
+        layer["holes"] = [hole]
     return layer
 
 

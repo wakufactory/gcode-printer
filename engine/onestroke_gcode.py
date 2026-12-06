@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -461,6 +462,11 @@ def _translate_ternary(expr: str) -> str:
     return "".join(out)
 
 
+def _uses_theta(expr) -> bool:
+    """式が変数 theta を使っているか (文字列でない式は使わない)。"""
+    return isinstance(expr, str) and re.search(r"\btheta\b", expr) is not None
+
+
 def _eval_expr(expr, z: float, t: float, extra: dict | None = None) -> float:
     """z と t (0..1 正規化) を変数とする数式を評価する。extra で追加変数も可。"""
     if isinstance(expr, (int, float)):
@@ -788,21 +794,37 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         # 3周の帯状スパイラル。オフセット -lw → +lw で線3本分の帯。
         z0 = s.first_layer_height
         t0 = 0.0
-        r0 = _eval_expr(spec.get("r", 16), z0, t0)
-        ex0 = _eval_expr(spec.get("exp", 2), z0, t0)
-        rot0 = _eval_expr(spec.get("rot", 0), z0, t0)
-        cx0 = _eval_expr(spec.get("cx", 0), z0, t0)
-        cy0 = _eval_expr(spec.get("cy", 0), z0, t0)
+        # 式が theta を使う場合は、リングの点ごとに評価し直す
+        # (その場合はここでの一括評価はしない: theta が未定義になる)
+        theta_base = any(_uses_theta(spec.get(k))
+                         for k in ("r", "exp", "rot", "cx", "cy"))
+        if theta_base:
+            r0 = ex0 = rot0 = cx0 = cy0 = 0.0
+        else:
+            r0 = _eval_expr(spec.get("r", 16), z0, t0)
+            ex0 = _eval_expr(spec.get("exp", 2), z0, t0)
+            rot0 = _eval_expr(spec.get("rot", 0), z0, t0)
+            cx0 = _eval_expr(spec.get("cx", 0), z0, t0)
+            cy0 = _eval_expr(spec.get("cy", 0), z0, t0)
         ring_turns = 3
         base_steps = ring_turns * spt
         prev = None
         for step in range(base_steps + 1):
             theta = 2 * math.pi * step / spt
             d = -s.line_width + 2 * s.line_width * step / base_steps
-            bx, by = superellipse_point(r0, r0, ex0, rot0, theta)
+            if theta_base:
+                env = {"theta": theta}
+                rb = _eval_expr(spec.get("r", 16), z0, t0, env)
+                exb = _eval_expr(spec.get("exp", 2), z0, t0, env)
+                rotb = _eval_expr(spec.get("rot", 0), z0, t0, env)
+                cxb = _eval_expr(spec.get("cx", 0), z0, t0, env)
+                cyb = _eval_expr(spec.get("cy", 0), z0, t0, env)
+            else:
+                rb, exb, rotb, cxb, cyb = r0, ex0, rot0, cx0, cy0
+            bx, by = superellipse_point(rb, rb, exb, rotb, theta)
             r = math.hypot(bx, by)
             f = (r + d) / r if r > 1e-9 else 1.0
-            pt = (cx0 + f * bx, cy0 + f * by, z0)
+            pt = (cxb + f * bx, cyb + f * by, z0)
             if prev is not None:
                 meta["base_length_mm"] += math.hypot(pt[0] - prev[0],
                                                      pt[1] - prev[1])
@@ -831,11 +853,12 @@ def load_param(path: Path, s: Settings, pitch: float, base: bool = True):
         zk = zs[k]
         t = (zk - z_start) / (z_max - z_start) if z_max > z_start else 0.0
         theta = 2 * math.pi * k / spt
-        r = _eval_expr(spec.get("r", 16), zk, t)
-        ex = _eval_expr(spec.get("exp", 2), zk, t)
-        rot = _eval_expr(spec.get("rot", 0), zk, t)
-        cx = _eval_expr(spec.get("cx", 0), zk, t)
-        cy = _eval_expr(spec.get("cy", 0), zk, t)
+        env = {"theta": theta}
+        r = _eval_expr(spec.get("r", 16), zk, t, env)
+        ex = _eval_expr(spec.get("exp", 2), zk, t, env)
+        rot = _eval_expr(spec.get("rot", 0), zk, t, env)
+        cx = _eval_expr(spec.get("cx", 0), zk, t, env)
+        cy = _eval_expr(spec.get("cy", 0), zk, t, env)
         x, y = superellipse_point(r, r, ex, rot, theta)
         if base and k < spt:
             # リング外周 (+lw) から壁の中心線へ最初の1周で寄せる

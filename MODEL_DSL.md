@@ -106,7 +106,13 @@ floor, ...)、pi、min / max / abs / fract / spow。
 | cx, cy | 式 | 中心の移動 |
 | rot | 式 | 回転 (度) |
 
-式の変数: z = 高さ、t = z / z_max。
+式の変数: z = 高さ、t = z / z_max、theta = 円周方向の角
+(ラジアン、0 = +X 方向、反時計回り)。theta を使うと半径や
+指数を円周方向に変えられます (例: `r: 10 + 2*sin(3*theta)`
+で3弁の断面、`r: 10 + 2*sin(3*theta - 4*z)` でねじれた溝)。
+layered では theta は断面内の角 (0..2π)、spiral では累積角
+(1周ごとに 2π 増えます)。rot は theta の後に断面全体の回転
+として効きます。
 
 ### curve (層レベルの閉曲線)
 
