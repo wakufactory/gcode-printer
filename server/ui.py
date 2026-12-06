@@ -685,7 +685,9 @@ $("saveSrcBtn").addEventListener("click", () => {
   const blob = new Blob([$("srcArea").value], { type: "text/plain" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = ($("jobName").value || "model") + ".gmodel";
+  // 拡張子は .gmodel.txt にする: 素の .gmodel は Chrome が
+  // 「安全でないダウンロード」としてブロックするため
+  a.download = ($("jobName").value || "model") + ".gmodel.txt";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   logGen("ソースを保存しました: " + a.download);
@@ -696,7 +698,8 @@ $("loadSrcFile").addEventListener("change", async () => {
   if (!f) return;
   try {
     $("srcArea").value = await f.text();
-    const base = f.name.replace(/\.(gmodel|txt|json)$/i, "");
+    // .gmodel.txt の二重拡張子もまとめて落としてジョブ名にする
+    const base = f.name.replace(/(\.(gmodel|txt|json))+$/i, "");
     if (base) $("jobName").value = base;
     logGen("ソースを読み込みました: " + f.name);
   } catch (e) { logGen("ソースの読み込みに失敗: " + e.message); }
