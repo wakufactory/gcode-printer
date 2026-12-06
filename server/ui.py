@@ -145,7 +145,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <tr><td><code>speed_factor</code></td><td>速度全体への倍率。既定 1</td></tr>
         <tr><td><code>speed_slope</code></td><td>spiral の斜面適応減速の下限倍率。横ずれが大きい区間だけ速度をこの倍率まで落とす。省略時は無効</td></tr>
         <tr><td><code>flow_factor</code></td><td>流量 (フロー比) への倍率。既定 1</td></tr>
-        <tr><td><code>fade_mm</code></td><td>spiral の終端で押し出しを 0 へ絞る長さ mm。既定 10</td></tr>
+        <tr><td><code>fade_mm</code></td><td>spiral の終端で Z 上昇と押し出しを同じ割合で 0 へ絞る長さ mm。既定 10</td></tr>
         <tr><td><code>no_base</code></td><td>spiral の土台リングを付けない (true)。最初の1周は平らな初層になる。既定 false</td></tr>
         <tr><td><code>absolute</code></td><td>座標をベッド中心へ寄せず、モデルの座標をそのまま使う (true)。既定 false</td></tr>
       </table>

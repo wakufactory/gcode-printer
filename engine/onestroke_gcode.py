@@ -176,9 +176,12 @@ def build_onestroke_body(points, s: Settings, pitch: float,
 
     thicknesses があれば区間ごとの有効層厚 (開始点の値) を E 計算に使う。
     なければ pitch を一律に使う。
-    fade_mm > 0 のとき、最後の fade_mm 分は押し出し量を線形に 0 まで
-    絞る (フェードアウト)。止めのない一筆書きの終端で内圧が残ると
-    糸引き・玉になるのを防ぐ。
+    fade_mm > 0 のとき、最後の fade_mm 分は Z の上昇と押し出しを
+    同じ割合で線形に 0 へ絞る (フェードアウト)。上昇が止まる分
+    だけノズルと前周の隙間が閉じるので、絞られたビードが最後
+    まで前周に押し付けられて定着する。E だけを絞るとビードが
+    隙間より細くなって宙に引かれ、伸びて定着しない。止めの
+    ない一筆書きの終端で内圧が残ると糸引き・玉になるのも防ぐ。
     speeds があれば区間ごとの速度倍率 (開始点の値) を、体積流量
     キャップ適用後の速度に掛ける。キャップを超える倍率も実験用に
     そのまま通し、実際の最大体積流量は stats に記録する。
@@ -190,6 +193,27 @@ def build_onestroke_body(points, s: Settings, pitch: float,
     for i in range(1, len(points)):
         total_len += math.hypot(points[i][0] - points[i - 1][0],
                                 points[i][1] - points[i - 1][1])
+    # フェード: 終端 fade_mm の区間では、区間開始位置の割合 u に
+    # 対して倍率 (1-u) で Z 増分を絞った点列に作り替える。E も
+    # 同じ倍率で絞る (下のループ)。倍率は区間ごとに保持する
+    fade_scale = None
+    if fade_mm > 0 and total_len > 0:
+        fade_len = min(fade_mm, total_len)
+        start_len = total_len - fade_len
+        cum = [0.0]
+        for i in range(1, len(points)):
+            cum.append(cum[-1] + math.hypot(points[i][0] - points[i - 1][0],
+                                            points[i][1] - points[i - 1][1]))
+        fade_scale = []
+        adj = [points[0]]
+        z_run = points[0][2]
+        for i in range(1, len(points)):
+            u = min(1.0, max(0.0, (cum[i - 1] - start_len) / fade_len))
+            sc = 1.0 - u
+            fade_scale.append(sc)
+            z_run += (points[i][2] - points[i - 1][2]) * sc
+            adj.append((points[i][0], points[i][1], z_run))
+        points = adj
     lines = ["; === BODY one-stroke (no travel / retract / layer change) ===",
              "G90 ; absolute XYZ",
              "M83 ; relative E (Bambu native style)" if s.native_style
@@ -248,10 +272,8 @@ def build_onestroke_body(points, s: Settings, pitch: float,
                  / s.filament_area * s.flow_ratio)
         if flows:
             seg_e *= flows[i - 1]
-        if fade_mm > 0:
-            remaining = total_len - (path_len + dist_xy)
-            if remaining < fade_mm:
-                seg_e *= max(0.0, remaining / fade_mm)
+        if fade_scale is not None:
+            seg_e *= fade_scale[i - 1]
         e += seg_e
         path_len += dist_xy
         # 土台と最初の1周は初層速度、それ以外は通常速度 (Fの変化だけ)
