@@ -197,7 +197,7 @@ parts:
 | infill | 文字列 | none / solid / disk |
 | seam | 文字列 | back / corner |
 | brim | 数値 | ブリム幅 mm |
-| base_grid | 数値 | 土台格子の間隔 mm |
+| base_grid | 数値 | 土台格子の間隔 mm (spiral では下の2層だけ通常生成し、その上を一筆書きにする。revolve / layers のみ) |
 | speed_factor | 数値 | 速度倍率 |
 | speed_slope | 数値 | 斜面適応減速の最小倍率 |
 | flow_factor | 数値 | 流量倍率 |

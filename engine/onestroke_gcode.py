@@ -171,7 +171,7 @@ def demo_path(turns: int, steps_per_turn: int, pitch: float,
 
 def build_onestroke_body(points, s: Settings, pitch: float,
                          thicknesses=None, fade_mm: float = 10.0,
-                         flows=None, speeds=None):
+                         flows=None, speeds=None, initial_layer=None):
     """連続点列 → 一筆書きの本体 G-code。統計も返す。
 
     thicknesses があれば区間ごとの有効層厚 (開始点の値) を E 計算に使う。
@@ -182,6 +182,9 @@ def build_onestroke_body(points, s: Settings, pitch: float,
     speeds があれば区間ごとの速度倍率 (開始点の値) を、体積流量
     キャップ適用後の速度に掛ける。キャップを超える倍率も実験用に
     そのまま通し、実際の最大体積流量は stats に記録する。
+    initial_layer は、このパスより前に既に層マーカーが出ている
+    場合 (土台格子つき spiral で下の層を layered 生成したとき)
+    に、その層番号を引き継ぐためのもの。層マーカーの重複を防ぐ。
     """
     total_len = 0.0
     for i in range(1, len(points)):
@@ -206,7 +209,7 @@ def build_onestroke_body(points, s: Settings, pitch: float,
     lines.append(f"{'G1' if s.native_style else 'G0'} X{x0:.3f} Y{y0:.3f} Z{z0:.3f} "
                  f"F{s.travel_speed * 60:.0f} ; move to start (only travel)")
     prev = points[0]
-    prev_layer = None
+    prev_layer = initial_layer
     prev_fan = None
     temp_switched = False
     for i, (x, y, z) in enumerate(points[1:], 1):

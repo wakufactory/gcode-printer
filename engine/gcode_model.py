@@ -255,6 +255,33 @@ def spiralize_layers(layers, s: Settings, pitch: float, n: int = 240):
     return points, None, {}
 
 
+def _trim_path_above(points, thicknesses, z_base: float):
+    """スパイラルパスを z_base より上だけに切り取る。
+
+    土台 (格子つきの下層) を layered で別生成するときに使う。
+    境界を横切る区間は z_base の位置で線形補間して切り取り、
+    thicknesses も区間に合わせて並べ直す。z は単調増加前提。
+    """
+    out_pts: list = []
+    out_th: list = []
+    for i in range(1, len(points)):
+        x0, y0, z0 = points[i - 1]
+        x1, y1, z1 = points[i]
+        if z1 <= z_base:
+            continue
+        if not out_pts:
+            if z0 < z_base:
+                u = (z_base - z0) / (z1 - z0)
+                out_pts.append((x0 + (x1 - x0) * u,
+                                y0 + (y1 - y0) * u, z_base))
+            else:
+                out_pts.append(points[i - 1])
+        out_pts.append(points[i])
+        if thicknesses:
+            out_th.append(thicknesses[i - 1])
+    return out_pts, (out_th if thicknesses else None)
+
+
 # ---------------------------------------------------------------- 出力
 def emit(body: str, s: Settings, args, dummy_text, layer_count: int,
          filament_mm: float, spiral: bool) -> None:
@@ -332,7 +359,9 @@ def main(argv=None) -> int:
                     help="layered のブリム幅 mm (初層のみ、0 でなし)")
     ap.add_argument("--base-grid", type=float, default=0.0,
                     help="土台格子の間隔 mm (初めの2層・外形いっぱい、"
-                         "0 でなし)")
+                         "0 でなし)。spiral では下の2層だけ layered で"
+                         "生成してその上を一筆書きにする (revolve / "
+                         "layers のみ)")
     ap.add_argument("--absolute", action="store_true",
                     help="座標をベッド中心へ寄せず、そのまま使う")
     tpl = ap.add_mutually_exclusive_group()
@@ -372,17 +401,58 @@ def main(argv=None) -> int:
     if mode == "spiral":
         meta: dict = {}
         thicknesses = None
+        # 土台格子 (spiral 版): 下の2層だけ layered で通常生成し
+        # (格子 + 壁ループ)、その上を一筆書きにする。断面積のある
+        # revolve / layers でのみ使える
+        base_layers = None
+        base_z = None
+        grid_on = args.base_grid > 0
         if itype == "points":
             raw = [tuple(map(float, p)) for p in data["points"]]
+            if grid_on:
+                print("warning: 土台格子は points では使えないため無視します")
         elif itype == "layers":
             layers = base.load_layers(args.input)
             raw, thicknesses, meta = spiralize_layers(layers, s, pitch)
+            if grid_on:
+                if len(layers) >= 2:
+                    # z は spiralize_layers と同じ決め方でそろえる
+                    base_layers = []
+                    for i, l in enumerate(layers[:2]):
+                        z = float(l["z"]) if "z" in l else \
+                            s.first_layer_height + i * pitch
+                        ll = dict(l)
+                        ll["z"] = z
+                        base_layers.append(ll)
+                    base_z = base_layers[1]["z"]
+                else:
+                    print("warning: 層が2層未満のため土台格子は使えません")
         else:  # revolve / strand / curve は onestroke 側の param として読む
             if itype == "revolve" and isinstance(data, dict) and data.get("r_in"):
-                print("warning: r_in (穴) は spiral では扱えないため無視されます。"
-                      "穴つきにするには layered を使ってください")
+                if grid_on:
+                    print("warning: r_in (穴) は土台の2層にのみ反映され、"
+                          "スパイラル部では無視されます")
+                else:
+                    print("warning: r_in (穴) は spiral では扱えないため無視されます。"
+                          "穴つきにするには layered を使ってください")
+            if grid_on and itype == "revolve":
+                base_layers = revolve_to_layers(data, s)[:2]
+                for i, l in enumerate(base_layers):
+                    l.setdefault("z", s.first_layer_height
+                                 + i * s.layer_height)
+                base_z = s.first_layer_height + s.layer_height
+            elif grid_on:
+                print(f"warning: 土台格子は {itype} では使えないため無視します")
             raw, thicknesses, meta = ost.load_param(
-                args.input, s, pitch, base=not args.no_base)
+                args.input, s, pitch,
+                base=not args.no_base and base_layers is None)
+        if base_layers is not None:
+            trimmed, th_trimmed = _trim_path_above(raw, thicknesses, base_z)
+            if len(trimmed) >= 2:
+                raw, thicknesses = trimmed, th_trimmed
+            else:
+                print("warning: モデルが土台より低いため土台格子は使えません")
+                base_layers = None
         if args.absolute:
             points = raw
         else:
@@ -398,14 +468,33 @@ def main(argv=None) -> int:
             print(f"speed factor: {min(speeds):.2f}..{max(speeds):.2f}")
         body, stats = ost.build_onestroke_body(
             points, s, pitch, thicknesses=thicknesses, fade_mm=args.fade_mm,
-            speeds=speeds)
+            speeds=speeds,
+            initial_layer=(int(round(base_z / s.layer_height))
+                           if base_layers is not None else None))
         if (s.max_volumetric_speed
                 and stats["max_volumetric_mm3s"] > s.max_volumetric_speed * 1.05):
             print(f"warning: 最大体積流量 {stats['max_volumetric_mm3s']:.1f}mm3/s"
                   f" がキャップ {s.max_volumetric_speed:.1f}mm3/s を超えています")
+        total_filament = stats["filament_mm"]
+        total_g = stats["filament_g"]
+        preview_points = points
+        if base_layers is not None:
+            # 土台の2層を layered で生成して本体の前に付ける
+            grid_body, grid_stats = base.build_body(
+                base_layers, s, 1, "none", args.seam,
+                base_grid_mm=args.base_grid)
+            body = grid_body + body
+            total_filament += grid_stats["filament_mm"]
+            total_g += grid_stats["filament_g"]
+            print(f"base grid: spacing {args.base_grid:g}mm (2 layers), "
+                  f"filament={grid_stats['filament_mm']:.1f}mm")
+            cx, cy = (0.0, 0.0) if args.absolute else (s.center_x, s.center_y)
+            preview_points = [(x + cx, y + cy, float(l["z"]))
+                              for l in base_layers
+                              for x, y in l["points"]] + points
         layer_count = max(1, int(stats["z_max"] / s.layer_height))
         emit(body, s, args, dummy_text, layer_count,
-             stats["filament_mm"], spiral=True)
+             total_filament, spiral=True)
         if meta.get("base_segments"):
             contact = meta["base_length_mm"] * s.line_width
             print(f"base: {meta['base_segments']} segments, "
@@ -413,8 +502,7 @@ def main(argv=None) -> int:
                   f"contact area ~{contact:.0f}mm2")
         print(f"segments={stats['segments']} path={stats['path_mm']:.1f}mm "
               f"Z {stats['z_min']:.2f}..{stats['z_max']:.2f}mm "
-              f"filament={stats['filament_mm']:.1f}mm ({stats['filament_g']:.2f}g)")
-        preview_points = points
+              f"filament={total_filament:.1f}mm ({total_g:.2f}g)")
     else:  # layered
         if itype == "layers":
             layers = base.load_layers(args.input)
