@@ -74,6 +74,7 @@ UI_HTML = r"""<!DOCTYPE html>
   <button id="genBtn" type="button" class="primary">生成する</button>
   <span id="printerPill">プリンタ: 確認中…</span>
   <button id="statusBtn" type="button">状態を更新</button>
+  <button id="notifyBtn" type="button">通知: オフ</button>
 </header>
 <main>
   <section id="left">
@@ -512,6 +513,10 @@ function notePrintLog(st) {
   if (lastLogState &&
       (lastLogState.state !== state || lastLogState.stage !== stage)) {
     log(logTime() + " " + stateLabel({ ...st, stg_cur: stage }));
+    // 状態そのものが変わったときだけ通知の対象にする
+    if (lastLogState.state !== state) {
+      notifyState({ ...st, stg_cur: stage });
+    }
   }
   lastLogState = { state, stage };
   const cur = Number(st.layer_num), total = Number(st.total_layer_num);
@@ -524,6 +529,53 @@ function notePrintLog(st) {
   }
   // 終わったら次のジョブのために層の節目をリセットする
   if (["IDLE", "FINISH", "FAILED"].includes(state)) lastLogLayer50 = 0;
+}
+// 状態変化のブラウザ通知 (完了・エラー・一時停止)。
+// 監視はこのページのポーリングが行っているので、通知も
+// その検出に相乗りする。許可はユーザーの操作でしか取れ
+// ないため、ヘッダのボタンでオンにする (設定は localStorage
+// に保存)。通知 API はセキュアな接続 (localhost など) で
+// しか使えないブラウザが多い
+let notifyEnabled = false;
+try { notifyEnabled = localStorage.getItem("gpNotify") === "1"; } catch (e) {}
+function updateNotifyBtn() {
+  const b = $("notifyBtn");
+  if (!("Notification" in window)) {
+    b.textContent = "通知: 非対応"; b.disabled = true; return;
+  }
+  if (Notification.permission === "denied") {
+    b.textContent = "通知: ブロックされています"; return;
+  }
+  b.textContent = "通知: " + (notifyEnabled ? "オン" : "オフ");
+}
+$("notifyBtn").addEventListener("click", async () => {
+  if (!("Notification" in window)) return;
+  if (notifyEnabled) {
+    notifyEnabled = false;
+  } else {
+    if (Notification.permission !== "granted") {
+      const p = await Notification.requestPermission();
+      if (p !== "granted") { updateNotifyBtn(); return; }
+    }
+    notifyEnabled = true;
+  }
+  try { localStorage.setItem("gpNotify", notifyEnabled ? "1" : "0"); } catch (e) {}
+  updateNotifyBtn();
+});
+function notifyState(st) {
+  if (!notifyEnabled || !("Notification" in window)) return;
+  if (Notification.permission !== "granted") return;
+  const titles = { FINISH: "印刷が完了しました",
+                   FAILED: "印刷エラーが発生しました",
+                   PAUSE: "印刷が一時停止しました" };
+  const title = titles[st.gcode_state];
+  if (!title) return;
+  const name = st.subtask_name || (printStart && printStart.name) || "";
+  try {
+    new Notification(title, {
+      body: (name ? name + " — " : "") + stateLabel(st),
+      tag: "gp-printer-state" });
+  } catch (e) { /* 通知を作れない環境では何もしない */ }
 }
 function fmtDur(sec) {
   if (sec < 60) return "1分未満";
@@ -771,6 +823,7 @@ $("loadSrcFile").addEventListener("change", async () => {
 });
 
 $("srcArea").value = SAMPLES["コップ (マクロ版)"];
+updateNotifyBtn();
 refreshStatus();
 </script>
 
