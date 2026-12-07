@@ -486,6 +486,45 @@ function noteLayerStart(st) {
     savePrintStart();
   }
 }
+// 印刷ログへの状態変化の記録 (状態ポーリングから呼ぶ)。
+// 前回の状態・ステージと比べて変化があったときだけ、時刻
+// (HH:MM:SS) つきで印刷ログに出す。層は毎層ではなく
+// 50 層ごとの節目だけ出す。ページを開いた直後の最初の観測は
+// 記録だけにして出さない (待機中の表示でログが埋まらない
+// ように)。ステージが取れない報告では前回のステージを
+// 維持する (報告ごとの有無で表示が揺れないように)
+let lastLogState = null;
+let lastLogLayer50 = 0;
+function logTime() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+}
+function notePrintLog(st) {
+  const state = st.gcode_state || "";
+  const hasStage = st.stg_cur != null && st.stg_cur !== "";
+  // 終了・待機の状態にステージは意味を持たないので付けない
+  // (一時停止の理由などが完了表示に残ってしまうため)
+  const terminal = ["IDLE", "FINISH", "FAILED"].includes(state);
+  const stage = terminal ? null
+                : hasStage ? Number(st.stg_cur)
+                : (lastLogState ? lastLogState.stage : null);
+  if (lastLogState &&
+      (lastLogState.state !== state || lastLogState.stage !== stage)) {
+    log(logTime() + " " + stateLabel({ ...st, stg_cur: stage }));
+  }
+  lastLogState = { state, stage };
+  const cur = Number(st.layer_num), total = Number(st.total_layer_num);
+  if (["RUNNING", "PAUSE"].includes(state) && cur && total) {
+    const m = Math.floor(cur / 50) * 50;
+    if (m >= 50 && m > lastLogLayer50) {
+      lastLogLayer50 = m;
+      log(logTime() + " 層 " + m + "/" + total);
+    }
+  }
+  // 終わったら次のジョブのために層の節目をリセットする
+  if (["IDLE", "FINISH", "FAILED"].includes(state)) lastLogLayer50 = 0;
+}
 function fmtDur(sec) {
   if (sec < 60) return "1分未満";
   const m = Math.round(sec / 60);
@@ -544,6 +583,7 @@ async function refreshStatus() {
     // 時間見積もり基準で実態と合わないので出さない)。経過時間
     // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
     noteLayerStart(st);
+    notePrintLog(st);
     let prog = "";
     if (st.layer_num != null && st.total_layer_num) {
       const pct = Math.round(100 * st.layer_num / st.total_layer_num);
@@ -638,6 +678,10 @@ async function send(kind) {
       // (l1 は積層の開始を検出したときに記録する)
       printStart = { t: Date.now(), name: currentJob.name, l1: null };
       savePrintStart();
+      // 状態変化ログの起点を空にしておき、最初のポーリングで
+      // 準備中への遷移から記録されるようにする
+      lastLogState = { state: "", stage: null };
+      lastLogLayer50 = 0;
       setTimeout(refreshStatus, 3000);
     }
   } catch (e) { log("送信エラー: " + e.message); }
