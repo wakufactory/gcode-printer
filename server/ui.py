@@ -132,6 +132,15 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <li>三項演算子: <code>条件 ? 真 : 偽</code> または <code>真 if 条件 else 偽</code> (入れ子・連鎖可)</li>
         <li><code>z, t, theta, h</code> は予約語で、変数名には使えません</li>
       </ul>
+      <h4>式の変数</h4>
+      <table>
+        <tr><th>変数</th><th>意味</th><th>範囲</th></tr>
+        <tr><td><code>z</code></td><td>層レベル (h / pitch)</td><td>layered: 整数 1〜層数 / spiral: 実数 (開始高/pitch 〜 h_max/pitch) / curve: 0〜turns / strand: 実数</td></tr>
+        <tr><td><code>h</code></td><td>高さ mm</td><td>初層高〜h_max (curve は公称値で 0〜turns × pitch)</td></tr>
+        <tr><td><code>t</code></td><td>進行度</td><td>layered: 0 &lt; t ≦ 1 / spiral・curve・strand: 0 ≦ t ≦ 1</td></tr>
+        <tr><td><code>theta</code></td><td>円周角 (ラジアン、0 = +X、反時計回り)</td><td>layered・curve: 0 ≦ theta &lt; 2π / spiral: 累積角 (上限なし) / strand: なし</td></tr>
+      </table>
+      <p>pitch は spiral の1周の上昇量 (既定は層高)。layered と strand の z は層高で割った値です。layered の z は層の上面で評価するので 1 から始まります。</p>
       <h4>print ブロック (生成オプション)</h4>
       <table>
         <tr><th>キー</th><th>説明</th></tr>
