@@ -543,7 +543,7 @@ def main(argv=None) -> int:
             # 土台の2層を layered で生成して本体の前に付ける
             grid_body, grid_stats = base.build_body(
                 base_layers, s, 1, "none", args.seam,
-                base_grid_mm=args.base_grid)
+                base_grid_mm=args.base_grid, finish=False)
             body = grid_body + body
             total_filament += grid_stats["filament_mm"]
             total_g += grid_stats["filament_g"]

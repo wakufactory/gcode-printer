@@ -294,9 +294,43 @@ def build_onestroke_body(points, s: Settings, pitch: float,
             e_out = e
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z{z:.3f} E{e_out:.5f} F{speed * 60:.0f}")
         prev = (x, y, z)
-    e -= s.retract_len
+    # 終了シーケンス: 最後の進行方向へワイプしながらリトラクトし、
+    # 残りをその場でリトラクトしてから、半径1mmの円を描きながら
+    # +2mm 上昇するらせんホップで糸をねじ切る。その場リトラクト
+    # だけだと、終了コードの遅い上昇の間に溶けたフィラメントが
+    # 垂れて排出されて見える (Studio は WIPE + G3 リフトで回避)
+    ex, ey, ez = points[-1]
+    dx = dy = 0.0
+    if len(points) >= 2:
+        dx = ex - points[-2][0]
+        dy = ey - points[-2][1]
+    dl = math.hypot(dx, dy)
+    wipe_total = min(0.6, s.retract_len)
+    wiped = False
+    if dl > 1e-6:
+        ux, uy = dx / dl, dy / dl
+        wx, wy = ex, ey
+        for _ in range(3):
+            wx += ux * 1.2
+            wy += uy * 1.2
+            e -= wipe_total / 3
+            eo = (e - e_emitted) if s.native_style else e
+            if s.native_style:
+                e_emitted = e
+            lines.append(f"G1 X{wx:.3f} Y{wy:.3f} Z{ez:.3f} E{eo:.5f} "
+                         f"F{speed * 60:.0f} ; wipe (end)")
+        ex, ey = wx, wy
+        wiped = True
+    e -= s.retract_len - (wipe_total if wiped else 0.0)
     e_final = (e - e_emitted) if s.native_style else e
     lines.append(f"G1 E{e_final:.5f} F{s.retract_speed * 60:.0f} ; retract (end)")
+    a0 = math.atan2(dy, dx) if dl > 1e-6 else 0.0
+    cxh = ex - math.cos(a0)
+    cyh = ey - math.sin(a0)
+    for k in range(1, 9):
+        a = a0 + k * math.pi / 4
+        lines.append(f"G1 X{cxh + math.cos(a):.3f} Y{cyh + math.sin(a):.3f} "
+                     f"Z{ez + 2.0 * k / 8:.3f} F3000 ; spiral lift (end)")
     if not s.native_style:
         lines.append("M83 ; restore relative E (Bambu convention, for the end gcode)")
     stats = {"segments": len(points) - 1, "path_mm": path_len,
