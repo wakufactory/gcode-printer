@@ -75,8 +75,9 @@ model: pipe(12, 8, 20)
 
 式で使える名前はエンジンと同じです: math 関数 (sin, cos, sqrt,
 floor, ...)、pi、min / max / abs / fract / spow / pow /
-noise。pow(x, n) は x の n 乗、noise(u, v) は滑らかな
-2次元ノイズ (値は -1..1、同じ入力には常に同じ値) です。
+noise / noise3。pow(x, n) は x の n 乗、noise(u, v) は
+滑らかな2次元ノイズ、noise3(u, v, w) はその3次元版
+(どちらも値は -1..1、同じ入力には常に同じ値) です。
 `z`, `t`, `theta`, `h` は式の変数として予約されており、
 定数変数の名前に使えません。
 

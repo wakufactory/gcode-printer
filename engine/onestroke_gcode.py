@@ -419,6 +419,42 @@ def _noise(u: float, v: float) -> float:
                   + (a - b - c + d) * sx * sy) - 1.0
 
 
+def _noise_hash01_3(ix: int, iy: int, iz: int) -> float:
+    """格子点 (ix, iy, iz) の決定的なハッシュ値 (0..1)。"""
+    n = (ix * 374761393 + iy * 668265263
+         + iz * 1440662683) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFFFFFF) / 4294967295.0
+
+
+def _noise3(u: float, v: float, w: float) -> float:
+    """3次元バリューノイズ (-1..1)。noise の3次元版で、性質は同じ。"""
+    ix = math.floor(u)
+    iy = math.floor(v)
+    iz = math.floor(w)
+    fx = u - ix
+    fy = v - iy
+    fz = w - iz
+    sx = fx * fx * (3 - 2 * fx)
+    sy = fy * fy * (3 - 2 * fy)
+    sz = fz * fz * (3 - 2 * fz)
+    c000 = _noise_hash01_3(ix, iy, iz)
+    c100 = _noise_hash01_3(ix + 1, iy, iz)
+    c010 = _noise_hash01_3(ix, iy + 1, iz)
+    c110 = _noise_hash01_3(ix + 1, iy + 1, iz)
+    c001 = _noise_hash01_3(ix, iy, iz + 1)
+    c101 = _noise_hash01_3(ix + 1, iy, iz + 1)
+    c011 = _noise_hash01_3(ix, iy + 1, iz + 1)
+    c111 = _noise_hash01_3(ix + 1, iy + 1, iz + 1)
+    x00 = c000 + (c100 - c000) * sx
+    x10 = c010 + (c110 - c010) * sx
+    x01 = c001 + (c101 - c001) * sx
+    x11 = c011 + (c111 - c011) * sx
+    y0 = x00 + (x10 - x00) * sy
+    y1 = x01 + (x11 - x01) * sy
+    return 2.0 * (y0 + (y1 - y0) * sz) - 1.0
+
+
 _EXPR_NS = {name: getattr(math, name) for name in
             ("sin", "cos", "tan", "asin", "acos", "atan", "atan2",
              "sqrt", "exp", "log", "floor", "ceil", "fabs")}
@@ -426,7 +462,8 @@ _EXPR_NS.update({"pi": math.pi, "abs": abs, "min": min, "max": max,
                  "fract": lambda v: v - math.floor(v),
                  "spow": lambda v, p: math.copysign(abs(v) ** p, v) if v else 0.0,
                  "pow": math.pow,
-                 "noise": _noise})
+                 "noise": _noise,
+                 "noise3": _noise3})
 
 
 def _match_bracket(s: str, open_at: int) -> int:

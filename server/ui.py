@@ -127,7 +127,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
       <ul>
-        <li>関数: <code>sin cos tan asin acos atan atan2 sqrt exp log floor ceil fabs fract spow pow noise</code>、定数 <code>pi</code>、<code>min max abs</code>。pow(x, n) は累乗、noise(u, v) は -1..1 の滑らかなノイズ (決定的)</li>
+        <li>関数: <code>sin cos tan asin acos atan atan2 sqrt exp log floor ceil fabs fract spow pow noise noise3</code>、定数 <code>pi</code>、<code>min max abs</code>。pow(x, n) は累乗、noise(u, v) と noise3(u, v, w) は -1..1 の滑らかなノイズ (決定的)</li>
         <li>比較 <code>&lt; &lt;= &gt; &gt;= == !=</code>、論理 <code>and or not</code></li>
         <li>三項演算子: <code>条件 ? 真 : 偽</code> または <code>真 if 条件 else 偽</code> (入れ子・連鎖可)</li>
         <li><code>z, t, theta, h</code> は予約語で、変数名には使えません</li>

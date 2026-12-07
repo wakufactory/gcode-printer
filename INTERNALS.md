@@ -552,6 +552,7 @@ sqrt, exp, log, floor, ceil, fabs）と `pi`、`abs`, `min`, `max`、
 - `noise(u, v)`: 2次元バリューノイズ（-1..1）。格子点の
   整数ハッシュ値を smoothstep 補間したもので、決定的
   （同じ入力には同じ値）なので生成は再現可能
+- `noise3(u, v, w)`: その3次元版（性質は同じ）
 
 変数は `z` と `t`（0..1 正規化）が基本で、curve では `theta` と
 `h` が追加されます。revolve でも `theta` が使えます（2026-12-07
