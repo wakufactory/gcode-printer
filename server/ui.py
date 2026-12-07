@@ -27,6 +27,16 @@ UI_HTML = r"""<!DOCTYPE html>
   header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--bd); flex-wrap:wrap; background:var(--panel); flex:0 0 auto; }
   header h1 { font-size:16px; margin:0; }
   #printerPill { font-size:12px; color:var(--mut); }
+  /* 通知が使えないときの代替アラート。目立つように画面上部に
+     固定して点滅させる。閉じるまで消えない */
+  #alertBanner { position:fixed; top:0; left:0; right:0; z-index:999;
+    padding:14px 16px; font-size:18px; font-weight:bold; text-align:center;
+    color:#fff; animation:alertPulse 1s infinite; }
+  #alertBanner.err { background:#e03131; }
+  #alertBanner.warn { background:#f08c00; color:#1a1a1a; }
+  #alertBanner.ok { background:#2f9e44; }
+  #alertBanner button { margin-left:16px; font-weight:bold; }
+  @keyframes alertPulse { 0%,100% { filter:brightness(1); } 50% { filter:brightness(1.4); } }
   main { display:grid; grid-template-columns: 380px 1fr; gap:0; flex:1 1 auto; min-height:0; }
   #left { padding:14px 16px; border-right:1px solid var(--bd); overflow-y:auto; }
   #right { padding:14px 16px; min-width:0; overflow-y:auto; }
@@ -69,6 +79,7 @@ UI_HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
+<div id="alertBanner" style="display:none"><span id="alertText"></span><button id="alertClose" type="button">閉じる</button></div>
 <header>
   <h1>G-codeモデリング &amp; プリンタ送信</h1>
   <button id="genBtn" type="button" class="primary">生成する</button>
@@ -550,6 +561,11 @@ function updateNotifyBtn() {
 }
 $("notifyBtn").addEventListener("click", async () => {
   if (!("Notification" in window)) return;
+  if (Notification.permission === "denied") {
+    // ブロックされている場合は派手に知らせる
+    showAlert("通知がブラウザにブロックされています。アドレスバーのサイト設定から通知を許可してください", "err");
+    return;
+  }
   if (notifyEnabled) {
     notifyEnabled = false;
   } else {
@@ -562,20 +578,50 @@ $("notifyBtn").addEventListener("click", async () => {
   try { localStorage.setItem("gpNotify", notifyEnabled ? "1" : "0"); } catch (e) {}
   updateNotifyBtn();
 });
+// 通知が使えない (ブロックされている・API 非対応) ときの
+// 代替表示。画面上部のバナーを点滅させ、タブのタイトルも
+// 交互に切り替える。閉じるボタンで止まる
+const baseTitle = document.title;
+let alertTimer = null;
+function showAlert(text, kind) {
+  const b = $("alertBanner");
+  $("alertText").textContent = text;
+  b.className = kind || "";
+  b.style.display = "block";
+  if (!alertTimer) {
+    let on = false;
+    alertTimer = setInterval(() => {
+      on = !on;
+      document.title = on ? "【" + text + "】" : baseTitle;
+    }, 800);
+  }
+}
+function hideAlert() {
+  $("alertBanner").style.display = "none";
+  if (alertTimer) { clearInterval(alertTimer); alertTimer = null; }
+  document.title = baseTitle;
+}
+$("alertClose").addEventListener("click", hideAlert);
 function notifyState(st) {
-  if (!notifyEnabled || !("Notification" in window)) return;
-  if (Notification.permission !== "granted") return;
+  if (!notifyEnabled) return;
   const titles = { FINISH: "印刷が完了しました",
                    FAILED: "印刷エラーが発生しました",
                    PAUSE: "印刷が一時停止しました" };
   const title = titles[st.gcode_state];
   if (!title) return;
   const name = st.subtask_name || (printStart && printStart.name) || "";
-  try {
-    new Notification(title, {
-      body: (name ? name + " — " : "") + stateLabel(st),
-      tag: "gp-printer-state" });
-  } catch (e) { /* 通知を作れない環境では何もしない */ }
+  const body = (name ? name + " — " : "") + stateLabel(st);
+  if (("Notification" in window) && Notification.permission === "granted") {
+    try {
+      new Notification(title, { body, tag: "gp-printer-state" });
+      return;
+    } catch (e) { /* 作れなければアラートに切り替える */ }
+  }
+  // 通知がブロックされている・使えない場合は、派手な
+  // アラートで代わりに知らせる
+  showAlert(title + "（" + body + "）",
+            st.gcode_state === "FAILED" ? "err"
+            : st.gcode_state === "PAUSE" ? "warn" : "ok");
 }
 function fmtDur(sec) {
   if (sec < 60) return "1分未満";
@@ -824,6 +870,11 @@ $("loadSrcFile").addEventListener("change", async () => {
 
 $("srcArea").value = SAMPLES["コップ (マクロ版)"];
 updateNotifyBtn();
+// 通知オンなのにブロックされていたら、開いた時点で知らせる
+if (notifyEnabled && ("Notification" in window) &&
+    Notification.permission === "denied") {
+  showAlert("通知がブラウザにブロックされています。アドレスバーのサイト設定から通知を許可してください", "err");
+}
 refreshStatus();
 </script>
 
