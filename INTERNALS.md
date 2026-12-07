@@ -531,10 +531,14 @@ parametric の式は `_eval_expr()` で評価します。`eval` を
 組み込みなし（`__builtins__` を空）で実行し、名前空間には
 `math` の主要関数（sin, cos, tan, asin, acos, atan, atan2,
 sqrt, exp, log, floor, ceil, fabs）と `pi`、`abs`, `min`, `max`、
-および独自の2関数だけを入れます。
+および独自の関数だけを入れます。
 
 - `fract(v)`: 小数部
 - `spow(v, p)`: 符号つき累乗 `sign(v) × |v|^p`（v=0 のとき 0）
+- `pow(x, n)`: 累乗 `x^n`（math.pow。そのまま）
+- `noise(u, v)`: 2次元バリューノイズ（-1..1）。格子点の
+  整数ハッシュ値を smoothstep 補間したもので、決定的
+  （同じ入力には同じ値）なので生成は再現可能
 
 変数は `z` と `t`（0..1 正規化）が基本で、curve では `theta` と
 `h` が追加されます。revolve でも `theta` が使えます（2026-12-07

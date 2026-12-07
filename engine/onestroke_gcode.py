@@ -358,12 +358,41 @@ def build_speed_factors(points, pitch: float, s: Settings,
     return speeds
 
 
+def _noise_hash01(ix: int, iy: int) -> float:
+    """格子点 (ix, iy) の決定的なハッシュ値 (0..1)。"""
+    n = (ix * 374761393 + iy * 668265263) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFFFFFF) / 4294967295.0
+
+
+def _noise(u: float, v: float) -> float:
+    """2次元バリューノイズ (-1..1)。
+
+    格子点のハッシュ値を smoothstep で補間するので滑らかで、
+    同じ入力には常に同じ値を返す (生成が再現可能)。
+    """
+    ix = math.floor(u)
+    iy = math.floor(v)
+    fx = u - ix
+    fy = v - iy
+    sx = fx * fx * (3 - 2 * fx)
+    sy = fy * fy * (3 - 2 * fy)
+    a = _noise_hash01(ix, iy)
+    b = _noise_hash01(ix + 1, iy)
+    c = _noise_hash01(ix, iy + 1)
+    d = _noise_hash01(ix + 1, iy + 1)
+    return 2.0 * (a + (b - a) * sx + (c - a) * sy
+                  + (a - b - c + d) * sx * sy) - 1.0
+
+
 _EXPR_NS = {name: getattr(math, name) for name in
             ("sin", "cos", "tan", "asin", "acos", "atan", "atan2",
              "sqrt", "exp", "log", "floor", "ceil", "fabs")}
 _EXPR_NS.update({"pi": math.pi, "abs": abs, "min": min, "max": max,
                  "fract": lambda v: v - math.floor(v),
-                 "spow": lambda v, p: math.copysign(abs(v) ** p, v) if v else 0.0})
+                 "spow": lambda v, p: math.copysign(abs(v) ** p, v) if v else 0.0,
+                 "pow": math.pow,
+                 "noise": _noise})
 
 
 def _match_bracket(s: str, open_at: int) -> int:
