@@ -612,7 +612,7 @@ async function refreshStatus() {
 }
 $("statusBtn").addEventListener("click", refreshStatus);
 
-$("genBtn").addEventListener("click", async () => {
+async function doGenerate() {
   $("genBtn").disabled = true;
   logGen("生成中…");
   try {
@@ -652,7 +652,8 @@ $("genBtn").addEventListener("click", async () => {
     logGen("生成完了: " + currentJob.file);
   } catch (e) { logGen("生成エラー: " + e.message); }
   $("genBtn").disabled = false;
-});
+}
+$("genBtn").addEventListener("click", doGenerate);
 
 $("dlBtn").addEventListener("click", () => {
   if (currentJob) location.href = "/api/jobs/" + currentJob.id + "/file";
@@ -762,7 +763,9 @@ $("loadSrcFile").addEventListener("change", async () => {
     // .gmodel.txt の二重拡張子もまとめて落としてジョブ名にする
     const base = f.name.replace(/(\.(gmodel|txt|json))+$/i, "");
     if (base) $("jobName").value = base;
-    logGen("ソースを読み込みました: " + f.name);
+    logGen("ソースを読み込みました: " + f.name + " (自動生成します)");
+    // 読み込んだらそのまま生成まで進める (エラーは生成側で表示)
+    doGenerate();
   } catch (e) { logGen("ソースの読み込みに失敗: " + e.message); }
   $("loadSrcFile").value = "";
 });
