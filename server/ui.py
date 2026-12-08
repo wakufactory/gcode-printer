@@ -195,9 +195,10 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       <label class="chk"><input type="checkbox" id="confirmPlate"> プレートが空で、フィラメントとプレート種別が合っていることを確認しました</label>
       <div class="row">
         <button id="uploadBtn" type="button" disabled>アップロードのみ</button>
+        <button id="uploadRootBtn" type="button" disabled>カードへ送る (ルート)</button>
         <button id="printBtn" type="button" class="danger" disabled>印刷開始</button>
       </div>
-      <div class="hint">アップロード先はプリンタの microSD の /cache/ です。印刷開始は、プリンタが待機中のときだけ実行されます。</div>
+      <div class="hint">アップロード先はプリンタの microSD の /cache/ です。「カードへ送る (ルート)」はカードのルートに置くので、プリンタの画面のファイル一覧から選んで印刷できます (その場合は校正のチェックは効きません)。印刷開始は、プリンタが待機中のときだけ実行されます。</div>
       <div class="row" style="margin-top:8px">
         <button id="stopBtn" type="button" class="danger">印刷を中止</button>
       </div>
@@ -749,6 +750,7 @@ async function doGenerate() {
     }
     $("dlBtn").disabled = false;
     $("uploadBtn").disabled = false;
+    $("uploadRootBtn").disabled = false;
     $("printBtn").disabled = false;
     logGen("生成完了: " + currentJob.file);
   } catch (e) { logGen("生成エラー: " + e.message); }
@@ -760,7 +762,7 @@ $("dlBtn").addEventListener("click", () => {
   if (currentJob) location.href = "/api/jobs/" + currentJob.id + "/file";
 });
 
-async function send(kind) {
+async function send(kind, dest) {
   if (!currentJob) return;
   const dry = $("dryRun").checked;
   if (kind === "print" && !dry && !$("confirmPlate").checked) {
@@ -768,10 +770,12 @@ async function send(kind) {
     return;
   }
   if (kind === "print" && !dry && !confirm("本当に印刷を開始しますか?")) return;
-  log((kind === "print" ? "印刷開始" : "アップロード") + (dry ? " (ドライラン)" : "") + " …");
+  log((kind === "print" ? "印刷開始"
+       : dest === "root" ? "カード (ルート) へアップロード" : "アップロード") +
+      (dry ? " (ドライラン)" : "") + " …");
   try {
     const data = await api("/api/jobs/" + currentJob.id + "/" + kind,
-      { dry_run: dry, confirm: true,
+      { dry_run: dry, confirm: true, dest: dest || undefined,
         options: { bed_levelling: $("calBed").checked, flow_cali: $("calFlow").checked,
                    vibration_cali: $("calVib").checked, timelapse: $("calTimelapse").checked } });
     log(JSON.stringify(data.result, null, 2));
@@ -789,6 +793,7 @@ async function send(kind) {
   } catch (e) { log("送信エラー: " + e.message); }
 }
 $("uploadBtn").addEventListener("click", () => send("upload"));
+$("uploadRootBtn").addEventListener("click", () => send("upload", "root"));
 $("printBtn").addEventListener("click", () => send("print"));
 
 $("stopBtn").addEventListener("click", async () => {

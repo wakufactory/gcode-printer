@@ -737,7 +737,11 @@ Z +10 リフトと提示位置への移動）。ベッドレベリング等を�
 ### sender.py / mqtt_min.py
 
 - アップロードは Implicit FTPS（990、`bblp` / アクセスコード）で
-  microSD の `/cache/` へ。**データ接続は制御接続の TLS
+  microSD の `/cache/` へ。`upload(..., dest_dir="/")` でカードの
+  ルートにも置ける (プリンタの画面から選んで印刷する用。
+  UI の「カードへ送る (ルート)」ボタン、API は dest="root")。
+  印刷開始 (`start_print`) は従来どおり /cache 固定。
+  **データ接続は制御接続の TLS
   セッション再利用が必須**で、TLS は 1.2 上限。再利用なしでは
   転送がタイムアウトする。転送は ftplib の `storbinary` を
   使わず自前ループ（転送後の `unwrap` にプリンタが応じず

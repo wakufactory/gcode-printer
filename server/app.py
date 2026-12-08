@@ -591,7 +591,11 @@ class Handler(BaseHTTPRequestHandler):
                 target = job["_dir"] / job["file"]
                 dry = bool(body.get("dry_run", True))
                 if m.group(2) == "upload":
-                    result = snd.upload(cfg, target, dry_run=dry)
+                    # dest="root" でカードのルートに置く (プリンタの
+                    # 画面から選んで印刷できる)。既定は /cache
+                    dest_dir = "/" if body.get("dest") == "root" else "/cache"
+                    result = snd.upload(cfg, target, dry_run=dry,
+                                        dest_dir=dest_dir)
                 else:
                     if not dry and body.get("confirm") is not True:
                         return self.fail("印刷開始には confirm が必要です")

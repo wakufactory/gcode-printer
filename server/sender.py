@@ -168,27 +168,39 @@ def _nlst(ftp: ftplib.FTP) -> list[str]:
     return [ln.strip() for ln in text.splitlines() if ln.strip()]
 
 
-def upload(cfg: dict, filepath: Path, dry_run: bool = False) -> dict:
+def upload(cfg: dict, filepath: Path, dry_run: bool = False,
+           dest_dir: str = "/cache") -> dict:
+    """FTPS でファイルを置く。
+
+    dest_dir="/cache" が通常の置き場 (送信して開始する用)。
+    "/" (カードのルート) に置くと、プリンタの画面の
+    ファイル一覧から選んで印刷できる。
+    """
     info = validate_3mf(filepath)
     name = filepath.name
+    prefix = "" if dest_dir == "/" else dest_dir.rstrip("/")
+    dest = f"{prefix}/{name}"
     if dry_run:
         host = str(cfg.get("printer", {}).get("host") or "(未設定)")
         return {"dry_run": True, "action": "upload", "host": host,
-                "dest": f"/cache/{name}", **info}
+                "dest": dest, **info}
     host, _serial, code = _printer(cfg)
     ftp = _ImplicitFTP_TLS(context=_ftp_context())
     try:
         ftp.connect(host, 990, timeout=30)
         ftp.login("bblp", code)
         ftp.prot_p()
-        try:
-            ftp.cwd("/cache")
-        except ftplib.error_perm:
+        if dest_dir == "/":
+            ftp.cwd("/")
+        else:
             try:
-                ftp.mkd("/cache")
-                ftp.cwd("/cache")
+                ftp.cwd(dest_dir)
             except ftplib.error_perm:
-                pass  # ルート直下に置く (url 側と合わせる必要があるため通常は来ない)
+                try:
+                    ftp.mkd(dest_dir)
+                    ftp.cwd(dest_dir)
+                except ftplib.error_perm:
+                    pass  # ルート直下に置く (url 側と合わせる必要があるため通常は来ない)
         stor_error = None
         try:
             with open(filepath, "rb") as fp:
@@ -222,7 +234,7 @@ def upload(cfg: dict, filepath: Path, dry_run: bool = False) -> dict:
                 ftp.close()
             except Exception:
                 pass
-    return {"uploaded": True, "dest": f"/cache/{name}", **info}
+    return {"uploaded": True, "dest": dest, **info}
 
 
 def ftps_test(cfg: dict) -> dict:
@@ -425,6 +437,8 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--state", choices=["on", "off"], default="on",
                     help="light コマンド用")
+    ap.add_argument("--root", action="store_true",
+                    help="upload 用: /cache ではなくカードのルートに置く")
     args = ap.parse_args()
     cfg = load_config(args.config)
     try:
@@ -438,7 +452,8 @@ def main() -> int:
         elif args.command == "ftps-test":
             result = ftps_test(cfg)
         elif args.command == "upload":
-            result = upload(cfg, args.file, dry_run=args.dry_run)
+            result = upload(cfg, args.file, dry_run=args.dry_run,
+                            dest_dir="/" if args.root else "/cache")
         else:
             result = start_print(cfg, args.file, dry_run=args.dry_run)
     except SenderError as e:
