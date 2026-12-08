@@ -552,7 +552,10 @@ try { notifyEnabled = localStorage.getItem("gpNotify") === "1"; } catch (e) {}
 function updateNotifyBtn() {
   const b = $("notifyBtn");
   if (!("Notification" in window)) {
-    b.textContent = "通知: 非対応"; b.disabled = true; return;
+    // 通知 API が使えない環境 (LAN の http など) では画面
+    // アラートで代替するので、ボタンは有効のままにする
+    b.textContent = "通知: " + (notifyEnabled ? "オン (画面アラート)" : "オフ");
+    return;
   }
   if (Notification.permission === "denied") {
     b.textContent = "通知: ブロックされています"; return;
@@ -560,8 +563,8 @@ function updateNotifyBtn() {
   b.textContent = "通知: " + (notifyEnabled ? "オン" : "オフ");
 }
 $("notifyBtn").addEventListener("click", async () => {
-  if (!("Notification" in window)) return;
-  if (Notification.permission === "denied") {
+  const hasApi = "Notification" in window;
+  if (hasApi && Notification.permission === "denied") {
     // ブロックされている場合は派手に知らせる
     showAlert("通知がブラウザにブロックされています。アドレスバーのサイト設定から通知を許可してください", "err");
     return;
@@ -569,7 +572,7 @@ $("notifyBtn").addEventListener("click", async () => {
   if (notifyEnabled) {
     notifyEnabled = false;
   } else {
-    if (Notification.permission !== "granted") {
+    if (hasApi && Notification.permission !== "granted") {
       const p = await Notification.requestPermission();
       if (p !== "granted") { updateNotifyBtn(); return; }
     }
