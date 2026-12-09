@@ -227,7 +227,10 @@ def hatch_lines(poly: Polygon, s: Settings, walls: int, angle_deg: float,
                            (px + dx * diag, py + dy * diag)])
         inter = line.intersection(inner)
         if not inter.is_empty:
-            geoms = [inter] if inter.geom_type == "LineString" else list(inter.geoms)
+            # ハッチ線が内側ポリゴンの角にちょうど接すると交差が
+            # Point になり .geoms を持たない。LineString 以外は捨てる
+            geoms = ([inter] if inter.geom_type == "LineString"
+                     else list(getattr(inter, "geoms", [])))
             for g in geoms:
                 if g.geom_type == "LineString" and g.length > 0.1:
                     segments.append(list(g.coords))
