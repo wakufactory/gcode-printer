@@ -749,6 +749,25 @@ def apply_config(s: Settings, cfg: dict, filament_index: int = 0) -> list[str]:
         s.fan_percent = value
         notes.append(f"fan: off for first {s.fan_off_layers} layer(s), "
                      f"then {value:g}%")
+
+    # 層高と線幅はエンジンの寸法判断 (警告の閾値、ハッチ間隔、
+    # ピンチ幅など) の基準になるので、テンプレートから必ず拾う。
+    # 以前は contour_to_gcode の main だけが拾っていて、
+    # gcode_model / onestroke 経由では既定値 (0.2 / 0.42) の
+    # ままだった (2026-12-09 修正)
+    value = cfg_float(cfg, "layer_height")
+    if value:
+        s.layer_height = value
+        s.first_layer_height = value
+        notes.append(f"layer height: {value}mm")
+    value = cfg_float(cfg, "initial_layer_print_height")
+    if value:
+        s.first_layer_height = value
+        notes.append(f"first layer height: {value}mm")
+    value = cfg_float(cfg, "line_width") or cfg_float(cfg, "outer_wall_line_width")
+    if value:
+        s.line_width = value
+        notes.append(f"line width: {value}mm")
     return notes
 
 
@@ -1002,14 +1021,6 @@ def main(argv=None):
         cfg = parse_config_block(dummy_text)
         if cfg:
             notes = apply_config(s, cfg, args.filament_index)
-            lh = cfg_float(cfg, "layer_height")
-            if lh:
-                s.layer_height = s.first_layer_height = lh
-                notes.append(f"layer height: {lh}mm")
-            lw = cfg_float(cfg, "line_width") or cfg_float(cfg, "outer_wall_line_width")
-            if lw:
-                s.line_width = lw
-                notes.append(f"line width: {lw}mm")
             print("config applied from dummy:")
             for note in notes:
                 print(f"  - {note}")

@@ -142,8 +142,14 @@ server/app.py   生成をサブプロセスで実行し、検査とプレビュ�
 `hot_plate_temp` にフォールバックします。
 
 層高と線幅は CONFIG の `layer_height` / `line_width`
-（なければ `outer_wall_line_width`）から取り、`gcode_model` 側でも
-同じ取り込みを `setup_settings()` で行います。
+（なければ `outer_wall_line_width`）から取り、初層の高さは
+`initial_layer_print_height` があればそちらを使います。
+取り込みは共通の `apply_config()` で行い、gcode_model /
+onestroke / contour の全経路に効きます。なお 2026-12-09 まで
+実際は contour の main だけが取り込んでいて、gcode_model
+経由 (サーバー生成) では既定値 (0.2 / 0.42) のままだった
+(既存テンプレートが両方とも既定値どおりだったため表面化
+しなかった)。`apply_config()` に移して修正済み。
 
 エンジン内の寸法判断（シーム重ね、リトラクト判定、ハッチ間隔、
 合流クランプ、スパイラルの傾き基準など）はすべて線幅の倍数で
