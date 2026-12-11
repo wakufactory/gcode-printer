@@ -128,7 +128,9 @@ class Context:
 
     def _expand_vars(self, text: str) -> str:
         for name, value in self.vars.items():
-            text = re.sub(rf"(?<![\w]){re.escape(name)}(?!\s*\()",
+            # 後ろに単語文字が続く場合は別の名前の一部なので置換しない
+            # (a と a1 が両方あるとき a1 の a を置換してしまうため)
+            text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w]|\s*\()",
                           repr(value), text)
         return text
 
