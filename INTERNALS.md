@@ -65,7 +65,7 @@ server/app.py   ジョブ管理 (本体 + メタ情報)。生成はサブプロ�
 | `gcode_model.py` | 約620 | 統合フロントエンド。入力判別、形式変換（revolve→layers、curve→layers、layers→spiral）、速度/流量オプションの解釈、出力の振り分け。`--emit-body` で合成せず本体だけ出す (サーバー経路)。`mode:` / `body_config:` / `body_stats:` の機械可読行を出す。エンジン本体は持たない |
 | `model_dsl.py` | 約520 | モデルソース言語 (DSL) → JSON 変換器。行指向パーサで変数・式マクロ・ブロックマクロを展開し、エンジンが読む model dict と print オプション dict を返す。文法は `MODEL_DSL.md`。エンジン側は JSON のまま |
 | `contour_to_gcode.py` | 約890 | 積層型エンジン＋共通基盤。`Settings`、輪郭オフセット、ハッチング、本体組み立て。テンプレート合成と CONFIG 解析は `gcode_wrap.py` へ分離し、既存の参照名は再公開している。単体 CLI としても動く |
-| `gcode_wrap.py` | 約400 | 汎用部 (標準ライブラリのみ)。CONFIG_BLOCK 解析、テンプレート分割、終了Z引き上げ、.3mf wrap、本体統計 (`body_stats`)、テンプレート整合チェック、合成/サーバー投入の CLI。他の G-code 生成ツールとの連携口 |
+| `gcode_wrap.py` | 約400 | 汎用部 (標準ライブラリのみ)。CONFIG_BLOCK 解析、テンプレート分割、終了Z引き上げ、.3mf wrap、本体統計 (`body_stats`)、テンプレート整合チェック、合成/サーバー投入の CLI、`post_job()` (本体をサーバーへジョブ投入する連携 API。レース/地形/二色ツールが `--post` で使う)。他の G-code 生成ツールとの連携口 |
 | `onestroke_gcode.py` | 約840 | スパイラル一筆書きエンジン。点列→本体変換、parametric 入力（strand / tube / curve）のサンプリング、土台リング、ピッチランプ、テクスチャ、斜面適応減速。単体 CLI としても動く |
 
 依存は `shapely` のみ（輪郭のオフセットと和集合）。プレビュー画像の

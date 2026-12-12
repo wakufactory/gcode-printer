@@ -35,6 +35,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -385,6 +386,38 @@ def _post_job(server: str, payload: dict) -> dict:
         headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=60) as res:
         return json.loads(res.read().decode("utf-8"))
+
+
+def post_job(server: str, name: str, body: str,
+             template_name: str | None = None,
+             gen_config: dict | None = None) -> dict:
+    """素の本体 G-code を印刷サーバーへジョブとして投入し、ジョブを返す。
+
+    他の生成ツール (レース/地形/二色など) が自分で合成せず、サーバー
+    右ペインの汎用印刷フロー (テンプレート合成→プレビュー→印刷) に
+    乗せるための入口。template_name はサーバー templates/ 内の
+    ファイル名 (例 PLA-04-35.gcode.3mf)。gen_config は生成時設定
+    {line_width, layer_height, first_layer_height, filament_type} で、
+    サーバー側の整合チェックに使う。印刷の実行はサーバー UI 側で
+    人が承認する。失敗時は RuntimeError。
+    """
+    payload = {"name": name, "body": body, "source": "api",
+               "template": template_name, "gen_config": gen_config}
+    try:
+        result = _post_job(server, payload)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")
+        try:
+            detail = json.loads(detail).get("error", detail)
+        except Exception:
+            pass
+        raise RuntimeError(f"サーバー投入失敗 ({e.code}): {detail}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            f"サーバーに接続できません ({server}): {e.reason}") from e
+    if not result.get("ok"):
+        raise RuntimeError(f"サーバー投入失敗: {result.get('error')}")
+    return result["job"]
 
 
 def main(argv=None) -> int:

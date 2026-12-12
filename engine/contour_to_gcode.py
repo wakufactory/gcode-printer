@@ -71,13 +71,15 @@ from shapely.ops import unary_union
 try:
     from gcode_wrap import (  # noqa: E402,F401
         _cfg_raw, _fmt_num, assemble, body_stats, cfg_float, cfg_int,
-        parse_config_block, read_plate_gcode, split_template, wrap_3mf,
+        parse_config_block, post_job, read_plate_gcode, split_template,
+        wrap_3mf,
     )
 except ImportError:  # ファイルパス直読みで engine が sys.path に無い場合
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from gcode_wrap import (  # noqa: E402,F401
         _cfg_raw, _fmt_num, assemble, body_stats, cfg_float, cfg_int,
-        parse_config_block, read_plate_gcode, split_template, wrap_3mf,
+        parse_config_block, post_job, read_plate_gcode, split_template,
+        wrap_3mf,
     )
 
 
