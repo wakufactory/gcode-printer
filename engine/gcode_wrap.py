@@ -194,6 +194,60 @@ def read_plate_gcode(template_path: Path) -> tuple[str, str]:
         return z.read(plate_name).decode("utf-8", errors="replace"), plate_name
 
 
+def _patch_head(head: str, dummy: str,
+                layer_count: int | None = None,
+                filament_mm: float | None = None,
+                spiral_mode_patch: bool = False,
+                layer_height: float | None = None):
+    """開始コードのヘッダー表示値を本体の実物に合わせる。
+
+    層数・フィラメント長はダミーの値のままだと表示が実物と
+    食い違うので、分かっている範囲で書き換える。層高も
+    テンプレートと違うときだけ合わせる (同じ値・未指定なら
+    バイト単位で変えない)。(head, lh_patch, lh_text) を返す。
+    """
+    if layer_count is not None:
+        head = re.sub(r"^; total layer number: .*$",
+                      f"; total layer number: {layer_count}",
+                      head, count=1, flags=re.M)
+    if filament_mm is not None:
+        head = re.sub(r"^; total filament length \[mm\] : .*$",
+                      f"; total filament length [mm] : {filament_mm:.2f}",
+                      head, count=1, flags=re.M)
+    if spiral_mode_patch:
+        # スパイラル本体用: spiral_mode を 1 にしておくと Bambu Studio が
+        # Z刻みではなく層タグで層数を数える (コメントなので印刷には無影響)
+        head = re.sub(r"^; spiral_mode = 0$",
+                      "; spiral_mode = 1", head, count=1, flags=re.M)
+    tpl_lh = cfg_float(parse_config_block(dummy), "layer_height")
+    lh_patch = (layer_height is not None and float(layer_height) > 0
+                and (tpl_lh is None
+                     or abs(float(layer_height) - tpl_lh) > 1e-9))
+    lh_text = _fmt_num(float(layer_height)) if lh_patch else None
+    if lh_patch:
+        head = re.sub(r"^; layer_height = .*$",
+                      f"; layer_height = {lh_text}",
+                      head, count=1, flags=re.M)
+    return head, lh_patch, lh_text
+
+
+def assemble_full(dummy: str, body: str,
+                  layer_count: int | None = None,
+                  filament_mm: float | None = None,
+                  spiral_mode_patch: bool = False,
+                  layer_height: float | None = None) -> str:
+    """テンプレート全文と本体から合成済み全文 G-code を作る。
+
+    wrap_3mf が .gcode.3mf の中に入れる plate と同じ内容。
+    ツールが素の .gcode ファイルを書くときはこちらを使うと
+    ヘッダーの層数・フィラメント長も実物に合う。
+    """
+    head, tail = split_template(dummy)
+    head, _, _ = _patch_head(head, dummy, layer_count, filament_mm,
+                             spiral_mode_patch, layer_height)
+    return assemble(head, body, tail)
+
+
 def wrap_3mf(template_path: Path, body: str, out_path: Path,
              dummy: str | None = None, layer_count: int | None = None,
              filament_mm: float | None = None,
@@ -208,33 +262,9 @@ def wrap_3mf(template_path: Path, body: str, out_path: Path,
         if dummy is None:
             dummy = z.read(plate_name).decode("utf-8", errors="replace")
         head, tail = split_template(dummy)
-        # ヘッダーの層数・フィラメント長はダミーの値のままだと表示が
-        # 実物と食い違うので、分かっている範囲で本体の値に書き換える
-        if layer_count is not None:
-            head = re.sub(r"^; total layer number: .*$",
-                          f"; total layer number: {layer_count}",
-                          head, count=1, flags=re.M)
-        if filament_mm is not None:
-            head = re.sub(r"^; total filament length \[mm\] : .*$",
-                          f"; total filament length [mm] : {filament_mm:.2f}",
-                          head, count=1, flags=re.M)
-        if spiral_mode_patch:
-            # スパイラル本体用: spiral_mode を 1 にしておくと Bambu Studio が
-            # Z刻みではなく層タグで層数を数える (コメントなので印刷には無影響)
-            head = re.sub(r"^; spiral_mode = 0$",
-                          "; spiral_mode = 1", head, count=1, flags=re.M)
-        # 層高はモデリング側で任意に決められるので、テンプレートと違う
-        # ときは表示用メタデータも本体の値に合わせる (印刷には無影響)。
-        # 同じ値・未指定なら従来どおりバイト単位で変えない
-        tpl_lh = cfg_float(parse_config_block(dummy), "layer_height")
-        lh_patch = (layer_height is not None and float(layer_height) > 0
-                    and (tpl_lh is None
-                         or abs(float(layer_height) - tpl_lh) > 1e-9))
-        lh_text = _fmt_num(float(layer_height)) if lh_patch else None
-        if lh_patch:
-            head = re.sub(r"^; layer_height = .*$",
-                          f"; layer_height = {lh_text}",
-                          head, count=1, flags=re.M)
+        head, lh_patch, lh_text = _patch_head(
+            head, dummy, layer_count, filament_mm,
+            spiral_mode_patch, layer_height)
         full = assemble(head, body, tail)
         md5 = hashlib.md5(full.encode("utf-8")).hexdigest().upper()
         md5_name = plate_name + ".md5"

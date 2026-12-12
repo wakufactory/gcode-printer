@@ -107,7 +107,7 @@ sys.path.insert(0, str(ENGINE))
 import contour_to_gcode as base  # noqa: E402
 from contour_to_gcode import (  # noqa: E402
     GcodeBuilder, Settings, _cfg_raw, _fmt_num, _point_along_loop,
-    RETRACT_MIN_TRAVEL_LW, assemble, apply_config,
+    RETRACT_MIN_TRAVEL_LW, assemble_full, apply_config,
     offset_loops, parse_config_block, post_job, read_plate_gcode,
     split_template, wrap_3mf,
 )
@@ -865,9 +865,13 @@ def main(argv=None) -> int:
         args.body_out.write_text(body, encoding="utf-8")
     total_mm = stats["filament_total_mm"]
     info = wrap_3mf(args.template, body, out_3mf, dummy=dummy_text,
-                    layer_count=stats["layers"], filament_mm=total_mm)
-    head, tail = split_template(dummy_text)
-    out_gcode.write_text(assemble(head, body, tail), encoding="utf-8")
+                    layer_count=stats["layers"], filament_mm=total_mm,
+                    layer_height=s.layer_height)
+    out_gcode.write_text(
+        assemble_full(dummy_text, body, layer_count=stats["layers"],
+                      filament_mm=total_mm,
+                      layer_height=s.layer_height),
+        encoding="utf-8")
 
     fil = {}
     for label, e_mm in sorted(gen.filament.items()):
