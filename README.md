@@ -190,7 +190,10 @@ gcode_printer_mac/
 │  ├─ contour_to_gcode.py  積層型エンジン
 │  └─ onestroke_gcode.py   スパイラル一筆書きエンジン
 ├─ templates/           wrap 用テンプレート置き場 (UI で選択)
-│  └─ PETG_lowhplate.gcode.3mf  低温プレート用テンプレート
+│  ├─ PLA-02-35 / PLA-04-35 / PLA-06-35  PLA 低温プレート35℃ (小さい造形用)
+│  ├─ PLA-04-65 / PLA-06-65              PLA 高温プレート65℃ (大きい造形用)
+│  ├─ PETG-02-50 / PETG-04-50 / PETG-06-50  PETG 低温プレート50℃
+│  └─ PETG_lowhplate / PLA_PEI            旧テンプレート (既定は PETG_lowhplate)
 ├─ server/
 │  ├─ app.py      HTTP サーバー (UI 配信 + 生成 + 送信 API)
 │  ├─ ui.py       ブラウザ UI (HTML)
