@@ -290,7 +290,8 @@ def wrap_job(job: dict, template_name=None) -> dict:
     gw.wrap_3mf(tpl, body, out,
                 layer_count=stats.get("layers") or None,
                 filament_mm=stats.get("filament_mm") or None,
-                spiral_mode_patch=bool(job.get("spiral")))
+                spiral_mode_patch=bool(job.get("spiral")),
+                layer_height=(job.get("gen_config") or {}).get("layer_height"))
     info = snd.validate_3mf(out)
     with zipfile.ZipFile(out) as zf:
         plate = next(n for n in zf.namelist()

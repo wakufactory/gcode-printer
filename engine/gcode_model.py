@@ -363,7 +363,8 @@ def emit(body: str, s: Settings, args, dummy_text, layer_count: int,
         info = base.wrap_3mf(args.wrap, body, args.output, dummy=dummy_text,
                              layer_count=layer_count,
                              filament_mm=filament_mm,
-                             spiral_mode_patch=spiral)
+                             spiral_mode_patch=spiral,
+                             layer_height=s.layer_height)
         print(f"wrap: md5={info['md5']} gcode_bytes={info['bytes']}")
     elif args.template:
         head, tail = base.split_template(dummy_text)

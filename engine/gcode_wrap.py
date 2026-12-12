@@ -196,7 +196,8 @@ def read_plate_gcode(template_path: Path) -> tuple[str, str]:
 def wrap_3mf(template_path: Path, body: str, out_path: Path,
              dummy: str | None = None, layer_count: int | None = None,
              filament_mm: float | None = None,
-             spiral_mode_patch: bool = False) -> dict:
+             spiral_mode_patch: bool = False,
+             layer_height: float | None = None) -> dict:
     with zipfile.ZipFile(template_path) as z:
         names = z.namelist()
         plate_name = next((n for n in names
@@ -221,6 +222,18 @@ def wrap_3mf(template_path: Path, body: str, out_path: Path,
             # Z刻みではなく層タグで層数を数える (コメントなので印刷には無影響)
             head = re.sub(r"^; spiral_mode = 0$",
                           "; spiral_mode = 1", head, count=1, flags=re.M)
+        # 層高はモデリング側で任意に決められるので、テンプレートと違う
+        # ときは表示用メタデータも本体の値に合わせる (印刷には無影響)。
+        # 同じ値・未指定なら従来どおりバイト単位で変えない
+        tpl_lh = cfg_float(parse_config_block(dummy), "layer_height")
+        lh_patch = (layer_height is not None and float(layer_height) > 0
+                    and (tpl_lh is None
+                         or abs(float(layer_height) - tpl_lh) > 1e-9))
+        lh_text = _fmt_num(float(layer_height)) if lh_patch else None
+        if lh_patch:
+            head = re.sub(r"^; layer_height = .*$",
+                          f"; layer_height = {lh_text}",
+                          head, count=1, flags=re.M)
         full = assemble(head, body, tail)
         md5 = hashlib.md5(full.encode("utf-8")).hexdigest().upper()
         md5_name = plate_name + ".md5"
@@ -231,11 +244,22 @@ def wrap_3mf(template_path: Path, body: str, out_path: Path,
                     data = full.encode("utf-8")
                 elif item.filename == md5_name:
                     data = md5.encode("ascii")
-                elif (spiral_mode_patch
+                elif ((spiral_mode_patch or lh_patch)
                       and item.filename == "Metadata/project_settings.config"):
                     text = data.decode("utf-8", errors="replace")
-                    text = re.sub(r'"spiral_mode":\s*"0"',
-                                  '"spiral_mode": "1"', text, count=1)
+                    if spiral_mode_patch:
+                        text = re.sub(r'"spiral_mode":\s*"0"',
+                                      '"spiral_mode": "1"', text, count=1)
+                    if lh_patch:
+                        text = re.sub(r'"layer_height":\s*"[^"]*"',
+                                      f'"layer_height": "{lh_text}"',
+                                      text, count=1)
+                    data = text.encode("utf-8")
+                elif lh_patch and item.filename == "Metadata/plate_1.json":
+                    text = data.decode("utf-8", errors="replace")
+                    text = re.sub(r'"layer_height":\s*-?\d+(?:\.\d+)?',
+                                  f'"layer_height":{lh_text}',
+                                  text, count=1)
                     data = text.encode("utf-8")
                 zo.writestr(item, data)
             if md5_name not in names:
@@ -413,7 +437,8 @@ def main(argv=None) -> int:
         info = wrap_3mf(args.template, body, out,
                         layer_count=stats["layers"] or None,
                         filament_mm=stats["filament_mm"] or None,
-                        spiral_mode_patch=args.spiral)
+                        spiral_mode_patch=args.spiral,
+                        layer_height=(gen_config or {}).get("layer_height"))
         print(f"wrap: md5={info['md5']} gcode_bytes={info['bytes']}")
         print(f"output: {out}")
     if args.post:

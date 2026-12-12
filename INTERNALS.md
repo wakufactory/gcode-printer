@@ -679,7 +679,12 @@ plate_1.gcode を持たないため wrap できません。
 1. テンプレート ZIP 内の `Metadata/plate_1.gcode` を取り出し、
    §8.1 で割り、§8.2 で連結して差し替える
 2. head 内の表示値を本体に合わせて書き換える:
-   `; total layer number:` と `; total filament length [mm] :`
+   `; total layer number:` と `; total filament length [mm] :`。
+   生成時の層高がテンプレートと違うときは層高表示も本体の値に
+   合わせる（head の `; layer_height =`、
+   `Metadata/project_settings.config` の `"layer_height"`、
+   `Metadata/plate_1.json` の `layer_height` の3か所。同じ値・
+   未指定なら触らない）
 3. spiral のときは `spiral_mode` を 1 にする。対象は head の
    コメント行 `; spiral_mode = 0` と、ZIP 内
    `Metadata/project_settings.config` の `"spiral_mode": "0"` の
