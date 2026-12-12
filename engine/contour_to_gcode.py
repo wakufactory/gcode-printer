@@ -55,17 +55,30 @@ CLI 明示指定 > CONFIG > 組み込み既定値。--no-config で無効化、
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import re
 import sys
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
+
+# テンプレート合成と CONFIG 読み取りは汎用部 gcode_wrap へ分離した
+# (他の G-code 生成ツールと連携するため)。既存の呼び出し側が
+# contour_to_gcode 経由で参照している名前はここで再公開する
+try:
+    from gcode_wrap import (  # noqa: E402,F401
+        _cfg_raw, _fmt_num, assemble, body_stats, cfg_float, cfg_int,
+        parse_config_block, read_plate_gcode, split_template, wrap_3mf,
+    )
+except ImportError:  # ファイルパス直読みで engine が sys.path に無い場合
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from gcode_wrap import (  # noqa: E402,F401
+        _cfg_raw, _fmt_num, assemble, body_stats, cfg_float, cfg_int,
+        parse_config_block, read_plate_gcode, split_template, wrap_3mf,
+    )
 
 
 # ---------------------------------------------------------------- 設定
@@ -605,56 +618,6 @@ def _translate(poly: Polygon, dx: float, dy: float) -> Polygon:
     return translate(poly, xoff=dx, yoff=dy)
 
 
-# ---------------------------------------------------------------- CONFIG_BLOCK
-_CONFIG_KV_RE = re.compile(r"^;\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
-
-
-def parse_config_block(text: str) -> dict[str, str]:
-    """Bambu の G-code から CONFIG_BLOCK を読む。
-
-    '; CONFIG_BLOCK_START' 〜 '; CONFIG_BLOCK_END' の間の
-    '; key = value' 行を集める。マーカーがない場合はファイル全体の
-    コメント行から拾う (フォールバック)。
-    """
-    cfg: dict[str, str] = {}
-    start = text.find("; CONFIG_BLOCK_START")
-    end = text.find("; CONFIG_BLOCK_END")
-    section = text[start:end] if (start != -1 and end != -1 and end > start) else text
-    for line in section.splitlines():
-        m = _CONFIG_KV_RE.match(line)
-        if m and m.group(1) not in cfg:
-            cfg[m.group(1)] = m.group(2)
-    return cfg
-
-
-def _cfg_raw(cfg: dict, key: str, index: int = 0) -> str | None:
-    if key not in cfg:
-        return None
-    parts = [p.strip() for p in cfg[key].split(",")]
-    if index < len(parts):
-        value = parts[index]
-    else:
-        value = parts[0] if parts else ""
-    if value.lower() in ("nil", "", "null"):
-        return None
-    return value
-
-
-def cfg_float(cfg: dict, key: str, index: int = 0) -> float | None:
-    raw = _cfg_raw(cfg, key, index)
-    if raw is None:
-        return None
-    try:
-        return float(raw.rstrip("%"))
-    except ValueError:
-        return None
-
-
-def cfg_int(cfg: dict, key: str, index: int = 0) -> int | None:
-    value = cfg_float(cfg, key, index)
-    return int(round(value)) if value is not None else None
-
-
 # curr_bed_type の表示名 → ベッド温度キーの接頭辞
 _BED_PREFIX = {
     "Textured PEI Plate": "textured_plate_temp",
@@ -807,158 +770,6 @@ G90
 G1 X10 Y{s.bed_size - 10:.0f} F{s.travel_speed * 60:.0f} ; present
 M84 X Y E ; disable steppers (keep Z)
 """
-
-
-def _fmt_num(v: float) -> str:
-    """0.2 / 6.0 のような Bambu 式の数値表記 (末尾ゼロを落とし小数点は残す)。"""
-    s = f"{v:.4f}".rstrip("0")
-    if s.endswith("."):
-        s += "0"
-    return s
-
-
-_LAYER_CHANGE_RE = re.compile(r"^; (?:CHANGE_LAYER|LAYER_CHANGE)", re.M)
-_EXTRUDE_RE = re.compile(r"^G[123]\s.*\bE-?(?:\d|\.\d)", re.M)
-_END_MARKER = "MACHINE_END_GCODE_START"
-
-
-def split_template(dummy_text: str) -> tuple[str, str]:
-    """ダミー G-code から開始コードと終了コードを切り出す。
-
-    実物の Bambu Studio 出力 (02.09 で確認) の境界マーカー:
-      開始コード: 先頭から最初の '; CHANGE_LAYER' の直前まで
-                  ('; LAYER_CHANGE' の流派にもフォールバックする)
-      終了コード: 'MACHINE_END_GCODE_START' の行以降
-                  (無ければ最後の押し出し移動より後ろ)
-    """
-    m = _LAYER_CHANGE_RE.search(dummy_text)
-    if not m:
-        raise ValueError("ダミーに層マーカー (CHANGE_LAYER) が見つかりません。"
-                         "Bambu Studio でスライスした .gcode を使ってください")
-    head = dummy_text[:m.start()]
-    end_at = dummy_text.find(_END_MARKER, m.start())
-    if end_at >= 0:
-        tail_start = dummy_text.rfind("\n", 0, end_at) + 1
-        # 直前の '; FEATURE: Custom' 行も終了コード側に含める
-        prev_start = dummy_text.rfind("\n", 0, tail_start - 1) + 1
-        if "FEATURE: Custom" in dummy_text[prev_start:tail_start]:
-            tail_start = prev_start
-        return head, dummy_text[tail_start:]
-    last_e = None
-    for mm in _EXTRUDE_RE.finditer(dummy_text):
-        last_e = mm
-    if last_e is None:
-        raise ValueError("ダミーに押し出し移動 (G1 ... E) が見つかりません")
-    tail_start = dummy_text.find("\n", last_e.start()) + 1
-    tail = dummy_text[tail_start:]
-    return head, tail
-
-
-def _body_max_z(body: str) -> float:
-    """本体 G-code 中の最大 Z (絶対座標前提)。"""
-    top = 0.0
-    for m in re.finditer(r"(?m)^[ \t]*G[0123]\b[^;\n]*?\bZ(-?\d+(?:\.\d+)?)",
-                         body):
-        top = max(top, float(m.group(1)))
-    return top
-
-
-def _lift_tail_z(tail: str, min_z: float) -> str:
-    """終了コードの絶対 Z 移動が min_z 未満にならないよう引き上げる。
-
-    終了コード冒頭の退避 (G1 Z<ダミーの max_layer_z + 0.4>) はダミーの
-    高さ基準なので、ダミーより高いモデルでは印刷直後にヘッドが
-    生成物の高さまで降りてきて横移動で衝突する。本体の最高 Z + 0.4 を
-    下限にして防ぐ。相対モード (G91) 区間の Z は触らない。
-    """
-    def fmt(v: float) -> str:
-        return f"{v:.3f}".rstrip("0").rstrip(".")
-
-    out = []
-    absolute = True
-    for line in tail.split("\n"):
-        s = line.strip()
-        if s.startswith("G90"):
-            absolute = True
-        elif s.startswith("G91"):
-            absolute = False
-        if absolute and re.match(r"G[0123]\b", s):
-            code, sep, comment = line.partition(";")
-            zm = re.search(r"\bZ(-?\d+(?:\.\d+)?)", code)
-            if zm and float(zm.group(1)) < min_z:
-                code = code[:zm.start(1)] + fmt(min_z) + code[zm.end(1):]
-                line = code + sep + comment
-        out.append(line)
-    return "\n".join(out)
-
-
-def assemble(head: str, body: str, tail: str) -> str:
-    """head + body + tail を連結する (終了コードの Z 引き上げ込み)。"""
-    top = _body_max_z(body)
-    if top > 0:
-        tail = _lift_tail_z(tail, top + 0.4)
-    return head + body + tail
-
-
-# ---------------------------------------------------------------- .gcode.3mf
-def read_plate_gcode(template_path: Path) -> tuple[str, str]:
-    """ダミー .gcode.3mf から (plate_1.gcode の中身, そのエントリ名) を返す。"""
-    with zipfile.ZipFile(template_path) as z:
-        plate_name = next((n for n in z.namelist()
-                           if n.lower().endswith("plate_1.gcode")), None)
-        if plate_name is None:
-            raise ValueError("テンプレート .gcode.3mf に plate_1.gcode がありません")
-        return z.read(plate_name).decode("utf-8", errors="replace"), plate_name
-
-
-def wrap_3mf(template_path: Path, body: str, out_path: Path,
-             dummy: str | None = None, layer_count: int | None = None,
-             filament_mm: float | None = None,
-             spiral_mode_patch: bool = False) -> dict:
-    with zipfile.ZipFile(template_path) as z:
-        names = z.namelist()
-        plate_name = next((n for n in names
-                           if n.lower().endswith("plate_1.gcode")), None)
-        if plate_name is None:
-            raise ValueError("テンプレート .gcode.3mf に plate_1.gcode がありません")
-        if dummy is None:
-            dummy = z.read(plate_name).decode("utf-8", errors="replace")
-        head, tail = split_template(dummy)
-        # ヘッダーの層数・フィラメント長はダミーの値のままだと表示が
-        # 実物と食い違うので、分かっている範囲で本体の値に書き換える
-        if layer_count is not None:
-            head = re.sub(r"^; total layer number: .*$",
-                          f"; total layer number: {layer_count}",
-                          head, count=1, flags=re.M)
-        if filament_mm is not None:
-            head = re.sub(r"^; total filament length \[mm\] : .*$",
-                          f"; total filament length [mm] : {filament_mm:.2f}",
-                          head, count=1, flags=re.M)
-        if spiral_mode_patch:
-            # スパイラル本体用: spiral_mode を 1 にしておくと Bambu Studio が
-            # Z刻みではなく層タグで層数を数える (コメントなので印刷には無影響)
-            head = re.sub(r"^; spiral_mode = 0$",
-                          "; spiral_mode = 1", head, count=1, flags=re.M)
-        full = assemble(head, body, tail)
-        md5 = hashlib.md5(full.encode("utf-8")).hexdigest().upper()
-        md5_name = plate_name + ".md5"
-        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zo:
-            for item in z.infolist():
-                data = z.read(item.filename)
-                if item.filename == plate_name:
-                    data = full.encode("utf-8")
-                elif item.filename == md5_name:
-                    data = md5.encode("ascii")
-                elif (spiral_mode_patch
-                      and item.filename == "Metadata/project_settings.config"):
-                    text = data.decode("utf-8", errors="replace")
-                    text = re.sub(r'"spiral_mode":\s*"0"',
-                                  '"spiral_mode": "1"', text, count=1)
-                    data = text.encode("utf-8")
-                zo.writestr(item, data)
-            if md5_name not in names:
-                zo.writestr(md5_name, md5.encode("ascii"))
-    return {"plate": plate_name, "md5": md5, "bytes": len(full.encode("utf-8"))}
 
 
 # ---------------------------------------------------------------- main

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """ブラウザ UI (単一 HTML)。app.py がこの文字列をそのまま配信する。
 
-フォームの意味論は Muse スペース版「G-codeモデリングツール」に合わせた:
-タイプ別フォーム (固定パラメータは数値入力、式はテキストエリア)、
-フォーム編集 → JSON 自動同期、JSON 直編集も可 (上級者向け)。
+左ペインがモデリング (DSL エディタ → 素の G-code 本体の生成)、
+右ペインが汎用 G-code 印刷機 (ジョブ一覧・テンプレート合成・
+プレビュー・送信・カメラ)。生成した本体はジョブとして右へ渡り、
+他のツールから API / ファイル読み込みで入れた本体も同じ扱いになる。
 """
 
 UI_HTML = r"""<!DOCTYPE html>
@@ -81,14 +82,14 @@ UI_HTML = r"""<!DOCTYPE html>
 <body>
 <div id="alertBanner" style="display:none"><span id="alertText"></span><button id="alertClose" type="button">閉じる</button></div>
 <header>
-  <h1>G-codeモデリング &amp; プリンタ送信</h1>
-  <button id="genBtn" type="button" class="primary">生成する</button>
+  <h1>G-codeモデリング &amp; 印刷</h1>
   <span id="printerPill">プリンタ: 確認中…</span>
   <button id="statusBtn" type="button">状態を更新</button>
   <button id="notifyBtn" type="button">通知: オフ</button>
 </header>
 <main>
   <section id="left">
+    <h2 style="font-size:15px;margin-top:0">モデリング</h2>
     <label>ジョブ名 (ファイル名になります)</label>
     <input type="text" id="jobName" value="model1">
 
@@ -99,18 +100,19 @@ UI_HTML = r"""<!DOCTYPE html>
     <textarea id="srcArea" rows="24" spellcheck="false" style="font-family: ui-monospace, Menlo, monospace; font-size: 12px"></textarea>
     <div class="hint">変数・式マクロ・ブロックマクロが使える小さな言語です。生成オプションは print: ブロックに書きます。文法はリポジトリの MODEL_DSL.md を参照。旧形式の JSON を貼っても読み込めます (モデル部分のみ)。</div>
 
-    <fieldset>
-      <legend>テンプレート</legend>
-      <label>テンプレート (サーバーの templates/ フォルダ内)</label>
-      <select id="optTemplate"></select>
-      <div class="hint">Studio でスライスした .gcode.3mf を templates/ フォルダに入れると、ここで選べるようになります。線幅や層高などの設定はテンプレートから読みます。</div>
-    </fieldset>
+    <div class="row" style="margin-top:10px">
+      <button id="genBtn" type="button" class="primary" style="flex:1">生成する</button>
+    </div>
+    <div class="hint">生成すると素の G-code 本体がジョブとして右ペインに渡り、右で選んだテンプレートと合成されます。線幅や層高などの生成設定もそのテンプレートから読みます。</div>
 
     <div class="row" style="margin-top:10px">
       <button id="saveSrcBtn" type="button">ソースを保存</button>
       <button id="loadSrcBtn" type="button">ソースを読み込む</button>
       <input type="file" id="loadSrcFile" accept=".gmodel,.txt,.json,text/plain,application/json" style="display:none">
     </div>
+
+    <h3 style="font-size:13px">生成ログ</h3>
+    <pre id="genLogPre" style="max-height:180px"></pre>
 
     <details class="ref">
       <summary>DSLリファレンス</summary>
@@ -174,12 +176,30 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
   </section>
 
   <section id="right">
-    <h2 style="font-size:15px;margin-top:0">生成ログ</h2>
-    <pre id="genLogPre" style="max-height:180px"></pre>
-    <h2 style="font-size:15px">結果</h2>
+    <h2 style="font-size:15px;margin-top:0">G-code 印刷</h2>
+    <fieldset>
+      <legend>ジョブ</legend>
+      <select id="jobSel"></select>
+      <div class="row" style="margin-top:8px">
+        <button id="loadGcodeBtn" type="button">G-code ファイルを読み込む</button>
+        <input type="file" id="loadGcodeFile" accept=".gcode,.3mf,.txt" style="display:none">
+        <button id="delJobBtn" type="button">ジョブを削除</button>
+      </div>
+      <div class="hint">素の G-code 本体 (.gcode) を読み込むと、テンプレートと合成して印刷できます。合成済み .gcode.3mf はそのまま印刷用ジョブになります。他の生成ツールからは HTTP API (POST /api/jobs) でも投入できます。ジョブはサーバー再起動後も残ります。</div>
+    </fieldset>
+
+    <fieldset>
+      <legend>テンプレート合成</legend>
+      <label>テンプレート (サーバーの templates/ フォルダ内)</label>
+      <select id="optTemplate"></select>
+      <div id="tplWarn" style="display:none;color:#f08c00;font-size:12.5px;margin-top:6px"></div>
+      <div class="hint">選ぶと本体と合成し直します。Studio でスライスした .gcode.3mf を templates/ フォルダに入れると選択肢に出ます。本体の押し出し量は生成時の線幅・層高で決まっているので、違うノズルのテンプレートを選ぶと警告が出ます。</div>
+    </fieldset>
+
+    <h2 style="font-size:15px">プレビュー</h2>
     <div id="glView"></div>
     <div class="hint" id="glHint" style="display:none;margin:4px 0 8px">ドラッグ: 回転 / ホイール・ピンチ: 拡縮 / 右ドラッグ: パン</div>
-    <pre id="statPre">まだ生成していません。</pre>
+    <pre id="statPre">ジョブがありません。左で生成するか、G-code ファイルを読み込んでください。</pre>
     <div class="row">
       <button id="dlBtn" type="button" disabled>.gcode.3mf をダウンロード</button>
     </div>
@@ -344,8 +364,8 @@ function logTo(id, msg) {
   el.textContent += (el.textContent ? "\n" : "") + msg;
   el.scrollTop = el.scrollHeight;
 }
-// 生成まわり (生成・JSON の読み書き) は右ペイン最上部の生成ログへ、
-// 印刷まわり (送信・中止・カメラ) は下部の印刷ログへ分ける
+// 生成まわり (生成・ソースの読み書き) は左ペインの生成ログへ、
+// 印刷まわり (ジョブ・送信・中止・カメラ) は右ペイン下部の印刷ログへ分ける
 function logGen(msg) { logTo("genLogPre", msg); }
 function log(msg) { logTo("logPre", msg); }
 async function api(path, body) {
@@ -396,7 +416,10 @@ function fillTemplates(cfg) {
     const o = document.createElement("option"); o.value = n; o.textContent = n;
     sel.appendChild(o);
   });
-  if (cfg.templates.includes(cur)) sel.value = cur;
+  if (currentJob && currentJob.template &&
+      cfg.templates.includes(currentJob.template)) {
+    sel.value = currentJob.template;
+  } else if (cfg.templates.includes(cur)) sel.value = cur;
   else if (cfg.template) sel.value = cfg.template;
   sel.dataset.key = key;
 }
@@ -714,6 +737,148 @@ async function refreshStatus() {
 }
 $("statusBtn").addEventListener("click", refreshStatus);
 
+// ---- ジョブ (右ペイン: 汎用 G-code 印刷) ----
+// ジョブは本体 G-code + メタ情報。テンプレート合成は右ペインの
+// 操作で、選び直すと合成し直す。合成済みジョブは変更不可
+const SOURCE_JA = { modeling: "モデリング", api: "API投入",
+                    file: "ファイル", wrapped: "合成済み" };
+let jobList = [];
+
+function jobLabel(j) {
+  return j.name + " — " + (SOURCE_JA[j.source] || j.source) +
+         (j.created ? " " + j.created : "");
+}
+
+async function refreshJobs(selectId) {
+  try {
+    const data = await api("/api/jobs");
+    jobList = data.jobs || [];
+  } catch (e) { log("ジョブ一覧の取得エラー: " + e.message); return; }
+  const sel = $("jobSel");
+  sel.innerHTML = "";
+  if (!jobList.length) {
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = "(ジョブなし)";
+    sel.appendChild(o);
+    currentJob = null;
+    renderJob(null);
+    return;
+  }
+  jobList.forEach(j => {
+    const o = document.createElement("option");
+    o.value = j.id; o.textContent = jobLabel(j);
+    sel.appendChild(o);
+  });
+  const want = selectId || (currentJob && currentJob.id);
+  const target = jobList.some(j => j.id === want) ? want : jobList[0].id;
+  sel.value = target;
+  await selectJob(target);
+}
+
+async function selectJob(id) {
+  if (!id) { currentJob = null; renderJob(null); return; }
+  try {
+    const data = await api("/api/jobs/" + id);
+    currentJob = data.job;
+  } catch (e) { log("ジョブ取得エラー: " + e.message); return; }
+  renderJob(currentJob);
+  $("glView").style.display = "block";
+  $("glHint").style.display = "block";
+  if (window.showJobPath) {
+    window.showJobPath(currentJob.id);
+  } else {
+    $("glView").innerHTML = '<div class="glerr">3D プレビューを読み込めませんでした (three.js の CDN に接続できていません)。</div>';
+  }
+}
+
+function renderJob(job) {
+  const has = !!job;
+  $("dlBtn").disabled = !has;
+  $("uploadBtn").disabled = !has;
+  $("uploadRootBtn").disabled = !has;
+  $("printBtn").disabled = !has;
+  $("delJobBtn").disabled = !has;
+  const tplSel = $("optTemplate");
+  tplSel.disabled = has && job.source === "wrapped";
+  if (has && job.template) tplSel.value = job.template;
+  const mismatch = (has && job.wrapped && job.wrapped.mismatch) || [];
+  $("tplWarn").style.display = mismatch.length ? "block" : "none";
+  $("tplWarn").textContent = mismatch.map(m => "警告: " + m).join("\n");
+  if (!has) {
+    $("statPre").textContent =
+      "ジョブがありません。左で生成するか、G-code ファイルを読み込んでください。";
+    return;
+  }
+  const bb = job.bbox;
+  const bbTxt = bb ? "バウンディングボックス: X " + (bb[3] - bb[0]).toFixed(1) +
+    " × Y " + (bb[4] - bb[1]).toFixed(1) + " × Z " + (bb[5] - bb[2]).toFixed(1) + " mm\n" : "";
+  const zc = job.wrapped && job.wrapped.z_check;
+  const zcTxt = !zc ? "" : zc.ok
+    ? "終了Zチェック: OK (本体最高 Z " + zc.body_max_z + " mm、終了コードで Z が戻る箇所なし)\n"
+    : "終了Zチェック: 警告! 終了コードで Z が戻る箇所が " + zc.hazards.length +
+      " 件あります (行 " + zc.hazards.map(h => h.line).join(", ") + ")\n";
+  const gp = job.gen_params || [];
+  const gpTxt = gp.length ? "プリントパラメータ:\n" + gp.map(p =>
+    "  " + p.label + ": " + p.value + (p.actual ? " → " + p.actual : "") +
+    (p.value === p.default ? " (既定)" : " (既定: " + p.default + ")")).join("\n") + "\n" : "";
+  const st = job.stats;
+  const stTxt = st ? "層数: " + st.layers + " フィラメント: " + st.filament_mm + " mm\n" : "";
+  const gc = job.gen_config;
+  const gcTxt = gc ? "生成時設定: 線幅 " + gc.line_width + "mm / 層高 " + gc.layer_height +
+    "mm" + (gc.filament_type ? " / " + gc.filament_type : "") + "\n" : "";
+  $("statPre").textContent =
+    "ジョブ: " + job.name + " (" + (SOURCE_JA[job.source] || job.source) +
+    (job.created ? " " + job.created : "") + ")\n" +
+    "テンプレート: " + (job.template || "(合成済みファイル)") +
+    "\nファイル: " + job.name + ".gcode.3mf サイズ: " +
+    ((job.wrapped && job.wrapped.size) ?? "-") + " bytes\n" +
+    stTxt + gcTxt + bbTxt + zcTxt + gpTxt +
+    (mismatch.length ? "整合警告:\n" + mismatch.join("\n") + "\n" : "") +
+    ((job.warnings || []).length ? "警告:\n" + job.warnings.join("\n") + "\n" : "") +
+    (job.log ? "\n--- エンジン出力 ---\n" + job.log : "");
+}
+
+$("jobSel").addEventListener("change", () => selectJob($("jobSel").value));
+$("optTemplate").addEventListener("change", async () => {
+  if (!currentJob || currentJob.source === "wrapped") return;
+  try {
+    const data = await api("/api/jobs/" + currentJob.id + "/wrap",
+                           { template: $("optTemplate").value });
+    currentJob = data.job;
+    renderJob(currentJob);
+    log("テンプレート " + currentJob.template + " で合成しました");
+    ((currentJob.wrapped || {}).mismatch || []).forEach(m => log("警告: " + m));
+  } catch (e) { log("合成エラー: " + e.message); }
+});
+$("loadGcodeBtn").addEventListener("click", () => $("loadGcodeFile").click());
+$("loadGcodeFile").addEventListener("change", async () => {
+  const f = $("loadGcodeFile").files[0];
+  if (!f) return;
+  try {
+    const buf = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    }
+    const data = await api("/api/jobs/file",
+      { filename: f.name, content_b64: btoa(bin),
+        template: $("optTemplate").value || null });
+    log("読み込みました: " + f.name + " → ジョブ " + data.job.name);
+    await refreshJobs(data.job.id);
+  } catch (e) { log("読み込みエラー: " + e.message); }
+  $("loadGcodeFile").value = "";
+});
+$("delJobBtn").addEventListener("click", async () => {
+  if (!currentJob) return;
+  if (!confirm("ジョブ「" + currentJob.name + "」を削除しますか?")) return;
+  try {
+    await api("/api/jobs/" + currentJob.id + "/delete", {});
+    log("ジョブを削除しました: " + currentJob.name);
+    currentJob = null;
+    await refreshJobs();
+  } catch (e) { log("削除エラー: " + e.message); }
+});
+
 async function doGenerate() {
   $("genBtn").disabled = true;
   logGen("生成中…");
@@ -721,38 +886,15 @@ async function doGenerate() {
     const data = await api("/api/generate", { source: $("srcArea").value,
                                               name: $("jobName").value || "model",
                                               template: $("optTemplate").value || null });
-    currentJob = data.job;
-    (currentJob.warnings || []).forEach(w => logGen("警告: " + w));
-    const bb = currentJob.bbox;
-    const bbTxt = bb ? "バウンディングボックス: X " + (bb[3] - bb[0]).toFixed(1) +
-      " × Y " + (bb[4] - bb[1]).toFixed(1) + " × Z " + (bb[5] - bb[2]).toFixed(1) + " mm\n" : "";
-    const zc = currentJob.z_check;
-    const zcTxt = !zc ? "" : zc.ok
-      ? "終了Zチェック: OK (本体最高 Z " + zc.body_max_z + " mm、終了コードで Z が戻る箇所なし)\n"
-      : "終了Zチェック: 警告! 終了コードで Z が戻る箇所が " + zc.hazards.length +
-        " 件あります (行 " + zc.hazards.map(h => h.line).join(", ") + ")\n";
-    if (zc && !zc.ok) logGen("警告: 終了Zチェックで危険な箇所が見つかりました: " + JSON.stringify(zc.hazards));
-    const gp = currentJob.gen_params || [];
-    const gpTxt = gp.length ? "プリントパラメータ:\n" + gp.map(p =>
-      "  " + p.label + ": " + p.value + (p.actual ? " → " + p.actual : "") +
-      (p.value === p.default ? " (既定)" : " (既定: " + p.default + ")")).join("\n") + "\n" : "";
-    $("statPre").textContent =
-      "ファイル: " + currentJob.file + "\nテンプレート: " + (currentJob.template ?? "-") +
-      "\nサイズ: " + currentJob.size + " bytes\n" + bbTxt + zcTxt + gpTxt +
-      (currentJob.warnings.length ? "警告:\n" + currentJob.warnings.join("\n") + "\n" : "") +
-      "\n--- エンジン出力 ---\n" + currentJob.log;
-    $("glView").style.display = "block";
-    $("glHint").style.display = "block";
-    if (window.showJobPath) {
-      window.showJobPath(currentJob.id);
-    } else {
-      $("glView").innerHTML = '<div class="glerr">3D プレビューを読み込めませんでした (three.js の CDN に接続できていません)。</div>';
+    (data.job.warnings || []).forEach(w => logGen("警告: " + w));
+    const zc = data.job.wrapped && data.job.wrapped.z_check;
+    if (zc && !zc.ok) {
+      logGen("警告: 終了Zチェックで危険な箇所が見つかりました: " +
+             JSON.stringify(zc.hazards));
     }
-    $("dlBtn").disabled = false;
-    $("uploadBtn").disabled = false;
-    $("uploadRootBtn").disabled = false;
-    $("printBtn").disabled = false;
-    logGen("生成完了: " + currentJob.file);
+    logGen("生成完了: " + data.job.name + ".gcode.3mf (テンプレート " +
+           data.job.template + ")");
+    await refreshJobs(data.job.id);
   } catch (e) { logGen("生成エラー: " + e.message); }
   $("genBtn").disabled = false;
 }
@@ -884,6 +1026,7 @@ if (notifyEnabled && ("Notification" in window) &&
   showAlert("通知がブラウザにブロックされています。アドレスバーのサイト設定から通知を許可してください", "err");
 }
 refreshStatus();
+refreshJobs();
 </script>
 
 <script type="module">

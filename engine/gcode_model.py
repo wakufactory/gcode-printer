@@ -346,8 +346,20 @@ def _trim_path_above(points, thicknesses, z_base: float):
 # ---------------------------------------------------------------- 出力
 def emit(body: str, s: Settings, args, dummy_text, layer_count: int,
          filament_mm: float, spiral: bool) -> None:
-    """本体 G-code をファイルへ出す (生成と packaging の分離点)。"""
-    if args.wrap:
+    """本体 G-code をファイルへ出す (生成と packaging の分離点)。
+
+    --emit-body のときは合成せず本体だけを書く (テンプレートは
+    設定の取り込みにだけ使う)。合成はサーバー側の汎用フロー
+    (gcode_wrap) が後から行う。
+    """
+    # 合成時のヘッダー書き換えに使う値を機械可読な1行で出す
+    # (サーバーが本体だけ受け取って後から合成するとき用)
+    print("body_stats: " + json.dumps({
+        "layers": layer_count, "filament_mm": round(filament_mm, 2),
+        "spiral": spiral}))
+    if args.emit_body:
+        args.output.write_text(body, encoding="utf-8")
+    elif args.wrap:
         info = base.wrap_3mf(args.wrap, body, args.output, dummy=dummy_text,
                              layer_count=layer_count,
                              filament_mm=filament_mm,
@@ -371,6 +383,7 @@ def setup_settings(args):
     s = Settings()
     dummy_text = None
     notes: list[str] = []
+    cfg: dict = {}
     if args.template or args.wrap:
         if args.wrap:
             dummy_text, _ = base.read_plate_gcode(args.wrap)
@@ -381,11 +394,11 @@ def setup_settings(args):
         m = re.search(r"^; OBJECT_ID: (\d+)", dummy_text, re.M)
         if m:
             s.object_id = int(m.group(1))
+        cfg = base.parse_config_block(dummy_text)
         if not args.no_config:
-            cfg = base.parse_config_block(dummy_text)
             notes = base.apply_config(s, cfg, filament_index=args.filament_index)
     base._center_flag["needed"] = not args.absolute
-    return s, dummy_text, notes
+    return s, dummy_text, notes, cfg
 
 
 # ---------------------------------------------------------------- 本体
@@ -428,6 +441,9 @@ def main(argv=None) -> int:
     tpl = ap.add_mutually_exclusive_group()
     tpl.add_argument("--template", type=Path, help="ダミー .gcode")
     tpl.add_argument("--wrap", type=Path, help="ダミー .gcode.3mf")
+    ap.add_argument("--emit-body", action="store_true",
+                    help="合成せず素の本体 G-code だけを出力する "
+                         "(テンプレートは設定の取り込みにだけ使う)")
     ap.add_argument("--filament-index", type=int, default=0)
     ap.add_argument("--no-config", action="store_true")
     args = ap.parse_args(argv)
@@ -450,7 +466,16 @@ def main(argv=None) -> int:
     # モードを機械可読な1行で出す (app.py が ^mode: で拾う)
     print(f"mode: {mode}")
 
-    s, dummy_text, notes = setup_settings(args)
+    s, dummy_text, notes, cfg = setup_settings(args)
+    # 本体の生成時設定を機械可読な1行で出す。サーバーがジョブに
+    # 記録し、後から別テンプレートで合成するときの整合チェックに使う
+    print("body_config: " + json.dumps({
+        "line_width": s.line_width,
+        "layer_height": s.layer_height,
+        "first_layer_height": s.first_layer_height,
+        "filament_type": base._cfg_raw(cfg, "filament_type",
+                                       args.filament_index),
+    }))
     if args.flow_factor != 1.0:
         s.flow_ratio *= args.flow_factor
         print(f"flow factor: {args.flow_factor:.2f} "

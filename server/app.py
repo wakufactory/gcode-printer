@@ -1,12 +1,28 @@
 #!/usr/bin/env python3
-"""G-code モデリング + プリンタ送信 のローカルサーバー (Mac 用)。
+"""G-code モデリング + 汎用 G-code 印刷 のローカルサーバー (Mac 用)。
 
 標準ライブラリのみで動作する (生成エンジン側で shapely が必要)。
 
+ジョブの考え方:
+  ジョブ = 素の G-code 本体 (body.gcode) + メタ情報。テンプレート
+  (.gcode.3mf) との合成は印刷側の操作として分離してあり、
+  テンプレートを変えて再合成できる。合成済み .gcode.3mf を直接
+  受け取ったジョブは印刷のみ (テンプレート変更不可)。
+  本体の入口は3つ: 左ペインのモデリング生成、HTTP API
+  (POST /api/jobs、他の G-code 生成ツールとの連携用)、
+  ブラウザからのファイル読み込み (POST /api/jobs/file)。
+
   GET  /                        ブラウザ UI
   GET  /MODEL_DSL.md            モデルソース言語の仕様書 (UI のリファレンス用)
-  POST /api/generate            モデルソース (DSL / JSON) → .gcode.3mf 生成
-  GET  /api/jobs/<id>/file      生成ファイルのダウンロード
+  POST /api/generate            モデルソース (DSL / JSON) → 本体生成 → ジョブ
+  GET  /api/jobs                ジョブ一覧 (新しい順)
+  POST /api/jobs                本体 G-code をジョブとして投入 {name, body, ...}
+                                合成済みは {name, wrapped_b64, filename}
+  POST /api/jobs/file           ファイル読み込み {filename, content_b64}
+  GET  /api/jobs/<id>           ジョブ詳細
+  POST /api/jobs/<id>/wrap      テンプレートを選んで合成 {template}
+  POST /api/jobs/<id>/delete    ジョブ削除
+  GET  /api/jobs/<id>/file      合成済み .gcode.3mf のダウンロード
   GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間)
   POST /api/jobs/<id>/upload    プリンタへアップロードのみ (FTPS)
   POST /api/jobs/<id>/print     アップロード + 印刷開始 (MQTT, confirm 必須)
@@ -19,14 +35,17 @@
   POST /api/printer/stop        印刷中止 (MQTT, confirm 必須)
   GET  /api/config              設定状態 (アクセスコードは返さない)
 
-生成は engine/gcode_model.py をサブプロセスで呼び、
-templates/ フォルダ内の .gcode.3mf (UI で選択) で wrap する。
+モデリング生成は engine/gcode_model.py をサブプロセスで呼び
+(--emit-body で本体だけ受け取る)、合成は engine/gcode_wrap.py が行う。
+ジョブは work/<id>/ に残り、サーバー再起動後も一覧に出る。
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -43,6 +62,7 @@ WORK = ROOT / "work"
 sys.path.insert(0, str(ROOT / "server"))
 sys.path.insert(0, str(ENGINE))
 import camera as cam  # noqa: E402
+import gcode_wrap as gw  # noqa: E402  (標準ライブラリのみ)
 import sender as snd  # noqa: E402
 try:
     import model_dsl  # noqa: E402
@@ -159,76 +179,263 @@ def gen_param_state(options: dict, actual_mode: str | None = None) -> list[dict]
     return out
 
 
-def run_generate(model: dict, options: dict, name: str,
-                 template_name=None, source_text: str | None = None) -> dict:
-    tpl = resolve_template(template_name)
+# ---------------------------------------------------------------- ジョブ管理
+# ジョブ = 素の G-code 本体 + メタ情報。work/<id>/ に
+#   meta.json / body.gcode / wrapped/<テンプレート名>/<名前>.gcode.3mf
+# を持ち、サーバー再起動時に meta.json から復元する。
+# 合成済み .gcode.3mf を直接受け取ったジョブ (source="wrapped") は
+# body.gcode を持たず、テンプレート変更はできない。
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", str(name)).strip("_") or "job"
+
+
+def public_job(job: dict, full: bool = False) -> dict:
+    out = {k: v for k, v in job.items() if not k.startswith("_")}
+    if not full:
+        out.pop("log", None)   # 一覧ではエンジン出力を持ち回らない
+    return out
+
+
+def save_meta(job: dict) -> None:
+    (job["_dir"] / "meta.json").write_text(
+        json.dumps(public_job(job, full=True), ensure_ascii=False, indent=2),
+        encoding="utf-8")
+
+
+def load_jobs() -> None:
+    """work/ 以下の既存ジョブを読み込む (旧形式の meta も移行する)。"""
+    if not WORK.is_dir():
+        return
+    for d in sorted(WORK.iterdir()):
+        meta = d / "meta.json"
+        if not d.is_dir() or not meta.exists():
+            continue
+        try:
+            job = json.loads(meta.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        job["_dir"] = d
+        if "source" not in job:
+            # 旧形式: 生成と同時に合成済みファイルができていた時代の
+            # ジョブ。本体が無いので合成済みジョブとして扱う
+            job["source"] = "wrapped"
+            job.setdefault("created", "")
+            job.setdefault("spiral", False)
+            job.setdefault("gen_config", None)
+            job.setdefault("stats", None)
+            job["wrapped"] = {"template": job.get("template"),
+                              "file": job.get("file"),
+                              "size": job.get("size"),
+                              "z_check": job.get("z_check"),
+                              "mismatch": []}
+        JOBS[job["id"]] = job
+
+
+def new_job(name: str, source: str) -> dict:
+    slug = _slug(name)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "model"
     job_id = f"{stamp}_{slug}"
+    n = 2
+    while job_id in JOBS or job_dir(job_id).exists():
+        job_id = f"{stamp}_{slug}-{n}"
+        n += 1
     d = job_dir(job_id)
-    d.mkdir(parents=True, exist_ok=True)
-    inp = d / "input.json"
-    out = d / f"{slug}.gcode.3mf"
-    inp.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
-    if source_text is not None:
-        (d / "input.gmodel").write_text(source_text, encoding="utf-8")
+    d.mkdir(parents=True)
+    job = {"id": job_id, "name": slug, "source": source,
+           "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "template": None, "spiral": False, "gen_config": None,
+           "stats": None, "bbox": None, "segments": None,
+           "wrapped": None, "warnings": [], "_dir": d}
+    JOBS[job_id] = job
+    return job
 
-    cmd = [sys.executable, str(ENGINE / "gcode_model.py"), str(inp),
-           "--output", str(out), "--wrap", str(tpl)]
-    mode = options.get("mode")
-    if mode in ("spiral", "layered"):
-        cmd += ["--mode", mode]
-    if options.get("pitch"):
-        cmd += ["--pitch", str(float(options["pitch"]))]
-    if options.get("speed_factor") not in (None, "", 1, 1.0):
-        cmd += ["--speed-factor", str(float(options["speed_factor"]))]
-    if options.get("speed_slope"):
-        cmd += ["--speed-slope", str(float(options["speed_slope"]))]
-    if options.get("flow_factor") not in (None, "", 1, 1.0):
-        cmd += ["--flow-factor", str(float(options["flow_factor"]))]
-    if options.get("fade_mm") not in (None, ""):
-        cmd += ["--fade-mm", str(float(options["fade_mm"]))]
-    if options.get("no_base"):
-        cmd += ["--no-base"]
-    if options.get("absolute"):
-        cmd += ["--absolute"]
-    if options.get("walls"):
-        cmd += ["--walls", str(int(options["walls"]))]
-    if options.get("infill") in ("none", "solid", "disk"):
-        cmd += ["--infill", str(options["infill"])]
-    if options.get("brim") not in (None, "", 0, 0.0):
-        cmd += ["--brim", str(float(options["brim"]))]
-    if options.get("base_grid") not in (None, "", 0, 0.0):
-        cmd += ["--base-grid", str(float(options["base_grid"]))]
-    if options.get("seam") in ("back", "corner"):
-        cmd += ["--seam", str(options["seam"])]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180,
-                          cwd=str(ENGINE))
-    log = (proc.stdout or "") + (proc.stderr or "")
-    if proc.returncode != 0 or not out.exists():
-        raise snd.SenderError("生成に失敗しました:\n" + log.strip()[-3000:])
-
-    info = snd.validate_3mf(out)
-    mm = re.search(r"^mode: (spiral|layered)$", log, re.M)
-    job = {"id": job_id, "name": slug, "file": out.name, "template": tpl.name,
-           "size": out.stat().st_size, "log": log.strip(),
-           "warnings": [ln for ln in log.splitlines() if "warning" in ln.lower()],
-           "gen_params": gen_param_state(
-               options, actual_mode=mm.group(1) if mm else None),
-           **info}
-    pinfo = extract_path({**job, "_dir": d})
+def set_body(job: dict, body_text: str, stats: dict | None = None,
+             gen_config: dict | None = None, spiral: bool = False) -> None:
+    """ジョブに本体 G-code を登録し、統計とプレビュー情報を付ける。"""
+    (job["_dir"] / "body.gcode").write_text(body_text, encoding="utf-8")
+    st = gw.body_stats(body_text)
+    if stats:
+        # 生成側が正確な値 (層数・フィラメント長) を知っている場合は
+        # そちらを優先する (合成ヘッダーの書き換えに使う)
+        st.update({k: v for k, v in stats.items() if v is not None})
+    job["stats"] = st
+    job["gen_config"] = gen_config
+    job["spiral"] = bool(spiral)
+    pinfo = extract_path(job)
     job["bbox"] = pinfo["bbox"]
     job["segments"] = pinfo["count"]
+
+
+def wrap_job(job: dict, template_name=None) -> dict:
+    """本体をテンプレートと合成して印刷用 .gcode.3mf を作る。
+
+    テンプレートファイルが差し替わっていても古い合成結果を
+    使わないよう、呼ばれるたびに合成し直す (zip の詰め直しだけ
+    なので速い)。
+    """
+    body_path = job["_dir"] / "body.gcode"
+    if not body_path.exists():
+        if template_name and template_name != job.get("template"):
+            raise snd.SenderError(
+                "合成済みファイルのジョブはテンプレートを変更できません")
+        return job
+    tpl = resolve_template(template_name or job.get("template"))
+    body = body_path.read_text(encoding="utf-8", errors="replace")
+    out = (job["_dir"] / "wrapped" / tpl.name.removesuffix(".gcode.3mf")
+           / f"{job['name']}.gcode.3mf")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    stats = job.get("stats") or {}
+    gw.wrap_3mf(tpl, body, out,
+                layer_count=stats.get("layers") or None,
+                filament_mm=stats.get("filament_mm") or None,
+                spiral_mode_patch=bool(job.get("spiral")))
+    info = snd.validate_3mf(out)
     with zipfile.ZipFile(out) as zf:
         plate = next(n for n in zf.namelist()
                      if n.lower().endswith("plate_1.gcode"))
-        job["z_check"] = check_tail_z(
-            zf.read(plate).decode("utf-8", "replace"))
-    JOBS[job_id] = job | {"_dir": d}
-    (d / "meta.json").write_text(
-        json.dumps({k: v for k, v in job.items() if k != "_dir"},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
+        z_check = check_tail_z(zf.read(plate).decode("utf-8", "replace"))
+    job["template"] = tpl.name
+    job["wrapped"] = {
+        "template": tpl.name,
+        "file": str(out.relative_to(job["_dir"])),
+        "size": out.stat().st_size,
+        "z_check": z_check,
+        "mismatch": gw.config_mismatch(job.get("gen_config"),
+                                       gw.template_info(tpl)),
+        **info}
+    save_meta(job)
+    return job
+
+
+def wrapped_path(job: dict) -> Path:
+    """印刷・送信に使う合成済みファイル (無ければ合成する)。"""
+    w = job.get("wrapped")
+    if not w or not (job["_dir"] / w["file"]).exists():
+        wrap_job(job)
+        w = job.get("wrapped")
+    if not w:
+        raise snd.SenderError("合成済みファイルがありません")
+    return job["_dir"] / w["file"]
+
+
+def create_body_job(name: str, body_text: str, source: str,
+                    template_name=None, stats=None, gen_config=None,
+                    spiral: bool = False) -> dict:
+    job = new_job(name, source)
+    try:
+        set_body(job, body_text, stats=stats, gen_config=gen_config,
+                 spiral=spiral)
+        wrap_job(job, template_name)
+    except Exception:
+        JOBS.pop(job["id"], None)
+        shutil.rmtree(job["_dir"], ignore_errors=True)
+        raise
+    save_meta(job)
+    return job
+
+
+def create_wrapped_job(name: str, data: bytes, source: str) -> dict:
+    """合成済み .gcode.3mf をそのままジョブにする (印刷のみ)。"""
+    job = new_job(name, "wrapped")
+    try:
+        target = job["_dir"] / f"{job['name']}.gcode.3mf"
+        target.write_bytes(data)
+        info = snd.validate_3mf(target)
+        with zipfile.ZipFile(target) as zf:
+            plate = next(n for n in zf.namelist()
+                         if n.lower().endswith("plate_1.gcode"))
+            text = zf.read(plate).decode("utf-8", "replace")
+        job["wrapped"] = {"template": None, "file": target.name,
+                          "size": target.stat().st_size,
+                          "z_check": check_tail_z(text),
+                          "mismatch": [], **info}
+        pinfo = extract_path(job)
+        job["bbox"] = pinfo["bbox"]
+        job["segments"] = pinfo["count"]
+    except Exception:
+        JOBS.pop(job["id"], None)
+        shutil.rmtree(job["_dir"], ignore_errors=True)
+        raise
+    save_meta(job)
+    return job
+
+
+def run_generate(model: dict, options: dict, name: str,
+                 template_name=None, source_text: str | None = None) -> dict:
+    """モデリング生成: エンジンから本体だけ受け取り、ジョブ化して合成する。
+
+    テンプレートは生成時の設定 (線幅・層高など) の取り込みにも使う。
+    生成時設定はジョブに記録され、後から別テンプレートで合成する
+    ときの整合チェックに使われる。
+    """
+    tpl = resolve_template(template_name)
+    job = new_job(name, "modeling")
+    d = job["_dir"]
+    try:
+        inp = d / "input.json"
+        body_path = d / "body.gcode"
+        inp.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+        if source_text is not None:
+            (d / "input.gmodel").write_text(source_text, encoding="utf-8")
+
+        cmd = [sys.executable, str(ENGINE / "gcode_model.py"), str(inp),
+               "--output", str(body_path), "--wrap", str(tpl), "--emit-body"]
+        mode = options.get("mode")
+        if mode in ("spiral", "layered"):
+            cmd += ["--mode", mode]
+        if options.get("pitch"):
+            cmd += ["--pitch", str(float(options["pitch"]))]
+        if options.get("speed_factor") not in (None, "", 1, 1.0):
+            cmd += ["--speed-factor", str(float(options["speed_factor"]))]
+        if options.get("speed_slope"):
+            cmd += ["--speed-slope", str(float(options["speed_slope"]))]
+        if options.get("flow_factor") not in (None, "", 1, 1.0):
+            cmd += ["--flow-factor", str(float(options["flow_factor"]))]
+        if options.get("fade_mm") not in (None, ""):
+            cmd += ["--fade-mm", str(float(options["fade_mm"]))]
+        if options.get("no_base"):
+            cmd += ["--no-base"]
+        if options.get("absolute"):
+            cmd += ["--absolute"]
+        if options.get("walls"):
+            cmd += ["--walls", str(int(options["walls"]))]
+        if options.get("infill") in ("none", "solid", "disk"):
+            cmd += ["--infill", str(options["infill"])]
+        if options.get("brim") not in (None, "", 0, 0.0):
+            cmd += ["--brim", str(float(options["brim"]))]
+        if options.get("base_grid") not in (None, "", 0, 0.0):
+            cmd += ["--base-grid", str(float(options["base_grid"]))]
+        if options.get("seam") in ("back", "corner"):
+            cmd += ["--seam", str(options["seam"])]
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180,
+                              cwd=str(ENGINE))
+        log = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode != 0 or not body_path.exists():
+            raise snd.SenderError("生成に失敗しました:\n" + log.strip()[-3000:])
+
+        def _machine_json(key):
+            m = re.search(rf"^{key}: (\{{.*\}})$", log, re.M)
+            return json.loads(m.group(1)) if m else None
+
+        mm = re.search(r"^mode: (spiral|layered)$", log, re.M)
+        body_text = body_path.read_text(encoding="utf-8", errors="replace")
+        set_body(job, body_text, stats=_machine_json("body_stats"),
+                 gen_config=_machine_json("body_config"),
+                 spiral=bool(mm and mm.group(1) == "spiral"))
+        job["log"] = log.strip()
+        job["warnings"] = [ln for ln in log.splitlines()
+                           if "warning" in ln.lower()]
+        job["gen_params"] = gen_param_state(
+            options, actual_mode=mm.group(1) if mm else None)
+        wrap_job(job, tpl.name)
+    except Exception:
+        JOBS.pop(job["id"], None)
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    save_meta(job)
     return job
 
 
@@ -313,22 +520,28 @@ _PATH_MAX_SEGMENTS = 150_000
 
 
 def extract_path(job: dict) -> dict:
-    """生成 .gcode.3mf から押し出し区間を取り出して WebGL 用に返す。
+    """押し出し区間を取り出して WebGL プレビュー用に返す。
 
-    開始/終了 G-code の押し出し (フラッシュやキャリブレーション線) は
-    ベッド外 (X<0 / Y<0) か E のみの動きなので、ベッド内側で実際に
-    移動する G1 区間だけを拾うと本体パスだけが残る。
-    結果は path.json にキャッシュする。
+    本体 G-code があればそれを、無ければ合成済み .gcode.3mf の
+    plate_1.gcode を読む。開始/終了 G-code の押し出し (フラッシュや
+    キャリブレーション線) はベッド外 (X<0 / Y<0) か E のみの動き
+    なので、ベッド内側で実際に移動する G1 区間だけを拾うと本体
+    パスだけが残る。結果は path.json にキャッシュする (本体は
+    ジョブごとに不変)。
     """
     d = job["_dir"]
     cache = d / "path.json"
     if cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
-    with zipfile.ZipFile(d / job["file"]) as z:
-        names = [n for n in z.namelist() if n.endswith("plate_1.gcode")]
-        if not names:
-            raise snd.SenderError("3MF 内に G-code が見つかりません")
-        text = z.read(names[0]).decode("utf-8", "replace")
+    body_path = d / "body.gcode"
+    if body_path.exists():
+        text = body_path.read_text(encoding="utf-8", errors="replace")
+    else:
+        with zipfile.ZipFile(wrapped_path(job)) as z:
+            names = [n for n in z.namelist() if n.endswith("plate_1.gcode")]
+            if not names:
+                raise snd.SenderError("3MF 内に G-code が見つかりません")
+            text = z.read(names[0]).decode("utf-8", "replace")
 
     segs: list[float] = []
     x = y = z = e = 0.0
@@ -394,10 +607,6 @@ def extract_path(job: dict) -> dict:
     result = {"segments": segs, "count": nseg, "bbox": bbox}
     cache.write_text(json.dumps(result), encoding="utf-8")
     return result
-
-
-def public_job(job: dict) -> dict:
-    return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -482,6 +691,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/camera/stream":
                 self._serve_camera_stream()
                 return
+            if path == "/api/jobs":
+                jobs = sorted(JOBS.values(),
+                              key=lambda j: (j.get("created") or "", j["id"]),
+                              reverse=True)
+                self.send_json({"ok": True,
+                                "jobs": [public_job(j) for j in jobs]})
+                return
+            m = re.fullmatch(r"/api/jobs/([^/]+)", path)
+            if m:
+                job = JOBS.get(m.group(1))
+                if not job:
+                    return self.fail("ジョブが見つかりません", 404)
+                self.send_json({"ok": True, "job": public_job(job, full=True)})
+                return
             m = re.fullmatch(r"/api/jobs/([^/]+)/(file|path)", path)
             if m:
                 job = JOBS.get(m.group(1))
@@ -490,14 +713,13 @@ class Handler(BaseHTTPRequestHandler):
                 if m.group(2) == "path":
                     self.send_json({"ok": True, **extract_path(job)})
                     return
-                target = job["_dir"] / job["file"]
-                if not target.exists():
-                    return self.fail("ファイルがありません", 404)
+                target = wrapped_path(job)
                 body = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Disposition",
-                                 f'attachment; filename="{job["file"]}"')
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{job["name"]}.gcode.3mf"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -580,7 +802,59 @@ class Handler(BaseHTTPRequestHandler):
                     job = run_generate(model, body.get("options") or {},
                                        str(body.get("name") or "model"),
                                        body.get("template"))
-                self.send_json({"ok": True, "job": public_job(job)})
+                self.send_json({"ok": True, "job": public_job(job, full=True)})
+                return
+            if path == "/api/jobs":
+                # 他の G-code 生成ツールからの投入口。本体テキストか
+                # 合成済み .gcode.3mf (base64) のどちらかを受ける
+                name = str(body.get("name") or "job")
+                source = body.get("source")
+                if source not in ("api", "file"):
+                    source = "api"
+                if body.get("wrapped_b64"):
+                    data = base64.b64decode(body["wrapped_b64"])
+                    job = create_wrapped_job(name, data, source)
+                elif isinstance(body.get("body"), str) and body["body"].strip():
+                    job = create_body_job(
+                        name, body["body"], source,
+                        template_name=body.get("template"),
+                        stats=body.get("stats"),
+                        gen_config=body.get("gen_config"),
+                        spiral=bool(body.get("spiral")))
+                else:
+                    return self.fail("body (本体 G-code) か wrapped_b64 が必要です")
+                self.send_json({"ok": True, "job": public_job(job, full=True)})
+                return
+            if path == "/api/jobs/file":
+                # ブラウザからのファイル読み込み。.gcode.3mf は合成済み
+                # ジョブ、それ以外は本体 G-code として扱う
+                filename = str(body.get("filename") or "job.gcode")
+                data = base64.b64decode(body.get("content_b64") or "")
+                if not data:
+                    return self.fail("ファイルが空です")
+                name = re.sub(r"(\.(gcode|3mf|txt))+$", "", filename,
+                              flags=re.I) or "job"
+                if filename.lower().endswith((".gcode.3mf", ".3mf")):
+                    job = create_wrapped_job(name, data, "file")
+                else:
+                    job = create_body_job(
+                        name, data.decode("utf-8", "replace"), "file",
+                        template_name=body.get("template"))
+                self.send_json({"ok": True, "job": public_job(job, full=True)})
+                return
+            m = re.fullmatch(r"/api/jobs/([^/]+)/(wrap|delete)", path)
+            if m:
+                job = JOBS.get(m.group(1))
+                if not job:
+                    return self.fail("ジョブが見つかりません", 404)
+                if m.group(2) == "wrap":
+                    wrap_job(job, body.get("template"))
+                    self.send_json({"ok": True,
+                                    "job": public_job(job, full=True)})
+                else:
+                    JOBS.pop(job["id"], None)
+                    shutil.rmtree(job["_dir"], ignore_errors=True)
+                    self.send_json({"ok": True, "deleted": job["id"]})
                 return
             m = re.fullmatch(r"/api/jobs/([^/]+)/(upload|print)", path)
             if m:
@@ -588,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not job:
                     return self.fail("ジョブが見つかりません", 404)
                 cfg = load_cfg()
-                target = job["_dir"] / job["file"]
+                target = wrapped_path(job)
                 dry = bool(body.get("dry_run", True))
                 if m.group(2) == "upload":
                     # dest="root" でカードのルートに置く (プリンタの
@@ -627,6 +901,7 @@ def main():
         except ValueError:
             pass
     WORK.mkdir(exist_ok=True)
+    load_jobs()
     httpd = ThreadingHTTPServer((bind, port), Handler)
     print(f"G-code プリンタサーバー起動: http://localhost:{port}/ "
           f"(LAN 内の他端末からは http://<このMacのIP>:{port}/ )")
