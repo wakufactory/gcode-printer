@@ -325,6 +325,14 @@ def create_body_job(name: str, body_text: str, source: str,
                     template_name=None, stats=None, gen_config=None,
                     spiral: bool = False) -> dict:
     job = new_job(name, source)
+    # 合成済み全文 .gcode を本体として読み込むと開始/終了コードが
+    # 二重になる。マーカーが見えたら警告を付ける (止めはしない)
+    if ("MACHINE_END_GCODE_START" in body_text
+            or "MACHINE_START_GCODE" in body_text):
+        job["warnings"].append(
+            "合成済み G-code (開始/終了コード入り) の可能性があります。"
+            "そのまま合成すると開始/終了コードが二重になります。"
+            "素の本体 .gcode (各ツールの --body-out) を読み込んでください")
     try:
         set_body(job, body_text, stats=stats, gen_config=gen_config,
                  spiral=spiral)
