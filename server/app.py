@@ -666,9 +666,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/config":
                 cfg = load_cfg()
                 p = cfg.get("printer", {})
+                tpl_info = {}
+                for n in list_templates():
+                    try:
+                        tpl_info[n] = gw.template_info(TEMPLATE_DIR / n)
+                    except Exception:
+                        pass
                 self.send_json({"ok": True, "configured": cfg["_configured"],
                                 "host": p.get("host", ""), "serial": p.get("serial", ""),
                                 "templates": list_templates(),
+                                "template_info": tpl_info,
                                 "template": default_template_name(),
                                 "print_params": snd.print_param_state(cfg)})
                 return

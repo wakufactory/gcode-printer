@@ -109,7 +109,8 @@ UI_HTML = r"""<!DOCTYPE html>
         <option value="0.2,0.42">層高 0.2mm (0.4 ノズル・線幅 0.42)</option>
         <option value="0.3,0.62">層高 0.3mm (0.6 ノズル・線幅 0.62)</option>
       </select>
-      <div class="hint">本体を生成するときの層高と線幅です。温度や流量は右ペインのテンプレートから読みます。テンプレートとの一致は合成時と印刷開始時に確認します。</div>
+      <div id="genWarn" style="display:none;color:#f08c00;font-size:12.5px;margin-top:6px"></div>
+      <div class="hint">本体を生成するときの層高と線幅です。温度や流量は右ペインのテンプレートから読みます。テンプレートとの食い違いは選択した時点でここに警告し、印刷開始時にも最終確認します。</div>
     </fieldset>
 
     <div class="row" style="margin-top:10px">
@@ -417,7 +418,30 @@ function fillPrintParams(cfg) {
     : "";
 }
 
+let templateInfo = {};
+function updateGenCheck() {
+  // 左の生成設定と右のテンプレートの食い違いを選択時点で知らせる。
+  // 生成してプレビューを見る前に気づけるようにするため。
+  const prof = $("genProfile").value;
+  const info = templateInfo[$("optTemplate").value];
+  const warn = $("genWarn");
+  if (!prof || !info) { warn.style.display = "none"; return; }
+  const [lh, lw] = prof.split(",").map(Number);
+  const diffs = [];
+  if (info.layer_height && Math.abs(info.layer_height - lh) > 1e-9)
+    diffs.push("層高 生成 " + lh + "mm / テンプレート " + info.layer_height + "mm");
+  if (info.line_width && Math.abs(info.line_width - lw) > 1e-9)
+    diffs.push("線幅 生成 " + lw + "mm / テンプレート " + info.line_width + "mm");
+  warn.style.display = diffs.length ? "block" : "none";
+  warn.textContent = diffs.length
+    ? "警告: テンプレートと食い違っています (" + diffs.join("、") +
+      ")。このまま生成するとプレビューは見られますが、印刷前に" +
+      "テンプレートの切替か生成設定の変更が必要です。"
+    : "";
+}
+
 function fillTemplates(cfg) {
+  if (cfg.template_info) templateInfo = cfg.template_info;
   if (!cfg.templates) return;
   const sel = $("optTemplate");
   const key = cfg.templates.join("\n");
@@ -434,6 +458,7 @@ function fillTemplates(cfg) {
   } else if (cfg.templates.includes(cur)) sel.value = cur;
   else if (cfg.template) sel.value = cfg.template;
   sel.dataset.key = key;
+  updateGenCheck();
 }
 
 // プリンタが報告する実行中ステージ (stg_cur) の名前。
@@ -813,6 +838,7 @@ function renderJob(job) {
   const tplSel = $("optTemplate");
   tplSel.disabled = has && job.source === "wrapped";
   if (has && job.template) tplSel.value = job.template;
+  updateGenCheck();
   const mismatch = (has && job.wrapped && job.wrapped.mismatch) || [];
   $("tplWarn").style.display = mismatch.length ? "block" : "none";
   $("tplWarn").textContent = mismatch.map(m => "警告: " + m).join("\n");
@@ -851,7 +877,9 @@ function renderJob(job) {
 }
 
 $("jobSel").addEventListener("change", () => selectJob($("jobSel").value));
+$("genProfile").addEventListener("change", updateGenCheck);
 $("optTemplate").addEventListener("change", async () => {
+  updateGenCheck();
   if (!currentJob || currentJob.source === "wrapped") return;
   try {
     const data = await api("/api/jobs/" + currentJob.id + "/wrap",
