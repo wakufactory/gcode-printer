@@ -324,19 +324,48 @@ def wrapped_path(job: dict) -> Path:
 def create_body_job(name: str, body_text: str, source: str,
                     template_name=None, stats=None, gen_config=None,
                     spiral: bool = False) -> dict:
-    job = new_job(name, source)
-    # 合成済み全文 .gcode を本体として読み込むと開始/終了コードが
-    # 二重になる。マーカーが見えたら警告を付ける (止めはしない)
+    # 合成済み全文 .gcode (各ツールの既定 .gcode 出力など) は
+    # 本体として合成し直すと開始/終了コードが二重になるので、
+    # そのまま印刷用ジョブとして取り込む
     if ("MACHINE_END_GCODE_START" in body_text
             or "MACHINE_START_GCODE" in body_text):
-        job["warnings"].append(
-            "合成済み G-code (開始/終了コード入り) の可能性があります。"
-            "そのまま合成すると開始/終了コードが二重になります。"
-            "素の本体 .gcode (各ツールの --body-out) を読み込んでください")
+        return create_full_gcode_job(name, body_text, source)
+    job = new_job(name, source)
     try:
         set_body(job, body_text, stats=stats, gen_config=gen_config,
                  spiral=spiral)
         wrap_job(job, template_name)
+    except Exception:
+        JOBS.pop(job["id"], None)
+        shutil.rmtree(job["_dir"], ignore_errors=True)
+        raise
+    save_meta(job)
+    return job
+
+
+def create_full_gcode_job(name: str, text: str, source: str) -> dict:
+    """合成済み全文 .gcode をそのまま印刷用ジョブにする。
+
+    テンプレートの zip 構造だけ借りて梱包する。テンプレート切替は
+    できない (切替したい場合は素の本体を読み込む)。
+    """
+    job = new_job(name, "wrapped")
+    try:
+        target = job["_dir"] / f"{job['name']}.gcode.3mf"
+        gw.pack_full_gcode(resolve_template(None), text, target)
+        info = snd.validate_3mf(target)
+        job["stats"] = gw.body_stats(text)
+        job["wrapped"] = {"template": None, "file": target.name,
+                          "size": target.stat().st_size,
+                          "z_check": check_tail_z(text),
+                          "mismatch": [], **info}
+        job["warnings"].append(
+            "合成済み全文 G-code として取り込みました。"
+            "テンプレートの切替はできません (切替したい場合は "
+            "--body-out の本体 .gcode を読み込んでください)")
+        pinfo = extract_path(job)
+        job["bbox"] = pinfo["bbox"]
+        job["segments"] = pinfo["count"]
     except Exception:
         JOBS.pop(job["id"], None)
         shutil.rmtree(job["_dir"], ignore_errors=True)

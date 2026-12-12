@@ -268,6 +268,37 @@ def wrap_3mf(template_path: Path, body: str, out_path: Path,
     return {"plate": plate_name, "md5": md5, "bytes": len(full.encode("utf-8"))}
 
 
+def pack_full_gcode(template_path: Path, full_text: str,
+                    out_path: Path) -> dict:
+    """合成済み全文 G-code をそのまま .gcode.3mf に梱包する。
+
+    開始/終了コード入りの .gcode (各ツールの既定出力など) を
+    サーバーへ読み込んだとき用。テンプレートの zip 構造だけ借りて
+    plate の中身を全文で置き換え、MD5 を合わせる。合成はしないので
+    開始/終了コードは二重にならない。
+    """
+    data = full_text.encode("utf-8")
+    md5 = hashlib.md5(data).hexdigest().upper()
+    with zipfile.ZipFile(template_path) as z:
+        names = z.namelist()
+        plate_name = next((n for n in names
+                           if n.lower().endswith("plate_1.gcode")), None)
+        if plate_name is None:
+            raise ValueError("テンプレート .gcode.3mf に plate_1.gcode がありません")
+        md5_name = plate_name + ".md5"
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zo:
+            for item in z.infolist():
+                chunk = z.read(item.filename)
+                if item.filename == plate_name:
+                    chunk = data
+                elif item.filename == md5_name:
+                    chunk = md5.encode("ascii")
+                zo.writestr(item, chunk)
+            if md5_name not in names:
+                zo.writestr(md5_name, md5.encode("ascii"))
+    return {"plate": plate_name, "md5": md5, "bytes": len(data)}
+
+
 # ---------------------------------------------------------------- 本体の統計
 _WORD_RE = re.compile(r"([A-Za-z])(-?\d+(?:\.\d+)?)")
 
