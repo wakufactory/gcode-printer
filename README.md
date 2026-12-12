@@ -218,6 +218,13 @@ HTTP API は `POST /api/jobs` に
 との整合チェックに使われます。スパイラル本体は `"spiral": true`
 を付けると Studio の層数表示用パッチが入ります。
 
+同梱のレースツールはサブフォルダでそのまま実行できます:
+
+```
+cd lace_gcode
+python3 lace_gcode.py --input patterns/flower2.txt --out flower2 --post
+```
+
 ## ファイル構成
 
 ```
@@ -240,6 +247,11 @@ gcode_printer_mac/
 │  ├─ PLA-04-65 / PLA-06-65              PLA 高温プレート65℃ (大きい造形用)
 │  ├─ PETG-02-50 / PETG-04-50 / PETG-06-50  PETG 低温プレート50℃
 │  └─ PETG_lowhplate / PLA_PEI            旧テンプレート (既定は PETG_lowhplate)
+├─ lace_gcode/          レース柄 G-code 直生成ツール (サブフォルダで実行可)
+│  ├─ lace_gcode.py      ドットパターンテキスト → 本体 G-code (--post / --body-out)
+│  ├─ image_to_dots.py   ピクセルアート画像 → ドットパターン変換
+│  ├─ patterns/          サンプル柄 (flower2 / rose1 / sheep1)
+│  └─ output/            生成物の置き場 (git 管理外)
 ├─ server/
 │  ├─ app.py      HTTP サーバー (UI 配信 + ジョブ管理 + 生成/合成/送信 API)
 │  ├─ ui.py       ブラウザ UI (左: モデリング / 右: G-code 印刷)

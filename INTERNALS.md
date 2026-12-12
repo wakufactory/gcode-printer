@@ -56,6 +56,7 @@ server/app.py   ジョブ管理 (本体 + メタ情報)。生成はサブプロ�
 | `config.json` | プリンタ接続情報（IP / シリアル / アクセスコード）と送信時既定値。`.gitignore` 対象で GitHub には上げない |
 | `config.example.json` | `config.json` の雛形（プレースホルダのみ） |
 | `templates/*.gcode.3mf` | wrap 用テンプレート。Studio でスライスしたダミー。UI がフォルダ走査で自動列挙する |
+| `lace_gcode/` | レース柄 G-code 直生成ツール (2026-12-12 統合)。`lace_gcode.py` / `image_to_dots.py` / `patterns/`。エンジンは `../engine`、テンプレートは `../templates` を使い、生成物は `lace_gcode/output/` (gitignore)。詳細は同フォルダの README |
 | `work/<日時>_<ジョブ名>/` | ジョブ置き場（gitignore 対象）。`meta.json` / `body.gcode` (本体) / `wrapped/<テンプレート名>/<名前>.gcode.3mf` (合成結果) / `path.json` が残り、モデリング生成では `input.json` / `input.gmodel` も残る |
 
 ### engine/ — G-code 生成（本書の中心）

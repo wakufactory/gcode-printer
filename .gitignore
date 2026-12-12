@@ -12,3 +12,7 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# lace_gcode の生成物 (サンプル出力はコミットしない)
+lace_gcode/output/*
+!lace_gcode/output/.gitkeep
