@@ -66,11 +66,30 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# 依存は shapely。システム python3 に無い環境 (Mac 等) では、
+# サーバー起動用にリポジトリ直下へ作られる .venv の python で
+# 自分自身を実行し直す。start.sh と同じ流儀
+try:
+    import shapely  # noqa: F401
+except ImportError:
+    _venv_py = HERE.parent / ".venv" / "bin" / "python"
+    # .venv/bin/python は実体がシステム python への symlink なので、
+    # resolve() せずパス文字列で比べる
+    if (_venv_py.exists()
+            and Path(sys.executable).absolute() != _venv_py.absolute()
+            and not os.environ.get("LACE_GCODE_REEXEC")):
+        os.environ["LACE_GCODE_REEXEC"] = "1"
+        os.execv(str(_venv_py), [str(_venv_py), *sys.argv])
+    sys.exit("error: shapely がありません。リポジトリ直下で一度 "
+             "./start.sh を実行して .venv を作るか、"
+             "pip install shapely してください")
 # エンジンの場所は置き場所に依存しないよう候補から探す。
 # 本体は gcode-printer リポジトリの lace_gcode/ サブフォルダで、
 # エンジンは兄弟フォルダ ../engine、テンプレートは ../templates。
