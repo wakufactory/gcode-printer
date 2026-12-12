@@ -315,24 +315,41 @@ def template_info(template_path: Path) -> dict:
         "line_width": cfg_float(cfg, "line_width")
                       or cfg_float(cfg, "outer_wall_line_width"),
         "layer_height": cfg_float(cfg, "layer_height"),
+        "nozzle_diameter": cfg_float(cfg, "nozzle_diameter"),
         "filament_type": _cfg_raw(cfg, "filament_type"),
     }
 
 
 def config_mismatch(gen_config: dict | None, tpl_info: dict) -> list[str]:
-    """生成時設定とテンプレート設定の食い違いを警告文のリストで返す。"""
+    """生成時設定とテンプレート設定の食い違いを警告文のリストで返す。
+
+    テンプレートが決めるのはノズル径 (と線幅・温度) で、層高は
+    モデリング側で任意に決めてよい。本体の押し出し量は生成時の
+    層高で計算済みなので、テンプレートの layer_height と違っても
+    流量は狂わない。チェックするのは線幅 (ノズル径に連動) と
+    フィラメント種別、それと層高がノズル径に対して無理な範囲に
+    なっていないかだけ。
+    """
     if not gen_config:
         return []
     out = []
-    for key, label in (("line_width", "線幅"), ("layer_height", "層高")):
-        g, t = gen_config.get(key), tpl_info.get(key)
-        if g and t and abs(float(g) - float(t)) > 0.005:
-            out.append(f"{label}が生成時 {g}mm / テンプレート {t}mm で"
-                       "食い違っています (流量がずれます)")
+    g, t = gen_config.get("line_width"), tpl_info.get("line_width")
+    if g and t and abs(float(g) - float(t)) > 0.005:
+        out.append(f"線幅が生成時 {g}mm / テンプレート {t}mm で"
+                   "食い違っています (流量がずれます)")
     g, t = gen_config.get("filament_type"), tpl_info.get("filament_type")
     if g and t and str(g).upper() != str(t).upper():
         out.append(f"フィラメントが生成時 {g} / テンプレート {t} で"
                    "食い違っています (温度設定がずれます)")
+    lh = gen_config.get("layer_height")
+    nz = tpl_info.get("nozzle_diameter")
+    if lh and nz:
+        if float(lh) > float(nz):
+            out.append(f"層高 {lh}mm がノズル径 {nz}mm を超えています "
+                       "(層が潰れず密着しません)")
+        elif float(lh) > float(nz) * 0.8:
+            out.append(f"層高 {lh}mm はノズル径 {nz}mm の8割を超えています "
+                       "(推奨上限超え)")
     return out
 
 

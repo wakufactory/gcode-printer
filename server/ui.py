@@ -102,15 +102,17 @@ UI_HTML = r"""<!DOCTYPE html>
 
     <fieldset>
       <legend>生成設定</legend>
-      <label>層高 (ノズル)</label>
-      <select id="genProfile">
-        <option value="">テンプレートに従う (右ペインの選択)</option>
-        <option value="0.1,0.22">層高 0.1mm (0.2 ノズル・線幅 0.22)</option>
-        <option value="0.2,0.42">層高 0.2mm (0.4 ノズル・線幅 0.42)</option>
-        <option value="0.3,0.62">層高 0.3mm (0.6 ノズル・線幅 0.62)</option>
-      </select>
+      <label>層高 mm (空欄 = テンプレートに従う)</label>
+      <input id="genLayerHeight" type="number" min="0.02" max="1" step="0.01"
+             list="layerHeightPresets" placeholder="テンプレートに従う">
+      <datalist id="layerHeightPresets">
+        <option value="0.08"></option><option value="0.1"></option>
+        <option value="0.12"></option><option value="0.16"></option>
+        <option value="0.2"></option><option value="0.24"></option>
+        <option value="0.28"></option><option value="0.3"></option>
+      </datalist>
       <div id="genWarn" style="display:none;color:#f08c00;font-size:12.5px;margin-top:6px"></div>
-      <div class="hint">本体を生成するときの層高と線幅です。温度や流量は右ペインのテンプレートから読みます。テンプレートとの食い違いは選択した時点でここに警告し、印刷開始時にも最終確認します。</div>
+      <div class="hint" id="genHint">層高は任意に決められます。テンプレートが決めるのはノズル径・線幅・温度で、層高がテンプレートと違っても流量は狂いません (押し出し量は生成時の層高で計算します)。</div>
     </fieldset>
 
     <div class="row" style="margin-top:10px">
@@ -420,24 +422,29 @@ function fillPrintParams(cfg) {
 
 let templateInfo = {};
 function updateGenCheck() {
-  // 左の生成設定と右のテンプレートの食い違いを選択時点で知らせる。
-  // 生成してプレビューを見る前に気づけるようにするため。
-  const prof = $("genProfile").value;
+  // 層高は任意。選択時点で見るのは、層高がテンプレートのノズル径に
+  // 対して無理な範囲になっていないかだけ。生成してプレビューを
+  // 見る前に気づけるようにする。
   const info = templateInfo[$("optTemplate").value];
   const warn = $("genWarn");
-  if (!prof || !info) { warn.style.display = "none"; return; }
-  const [lh, lw] = prof.split(",").map(Number);
-  const diffs = [];
-  if (info.layer_height && Math.abs(info.layer_height - lh) > 1e-9)
-    diffs.push("層高 生成 " + lh + "mm / テンプレート " + info.layer_height + "mm");
-  if (info.line_width && Math.abs(info.line_width - lw) > 1e-9)
-    diffs.push("線幅 生成 " + lw + "mm / テンプレート " + info.line_width + "mm");
-  warn.style.display = diffs.length ? "block" : "none";
-  warn.textContent = diffs.length
-    ? "警告: テンプレートと食い違っています (" + diffs.join("、") +
-      ")。このまま生成するとプレビューは見られますが、印刷前に" +
-      "テンプレートの切替か生成設定の変更が必要です。"
-    : "";
+  if (info && info.layer_height) {
+    $("genLayerHeight").placeholder =
+      "テンプレートに従う (" + info.layer_height + "mm)";
+  }
+  const lh = parseFloat($("genLayerHeight").value);
+  if (!info || !info.nozzle_diameter || !(lh > 0)) {
+    warn.style.display = "none"; return;
+  }
+  const nz = info.nozzle_diameter;
+  let msg = "";
+  if (lh > nz)
+    msg = "警告: 層高 " + lh + "mm がノズル径 " + nz +
+          "mm を超えています (層が潰れず密着しません)。";
+  else if (lh > nz * 0.8)
+    msg = "警告: 層高 " + lh + "mm はノズル径 " + nz +
+          "mm の8割を超えています (推奨上限超え)。";
+  warn.style.display = msg ? "block" : "none";
+  warn.textContent = msg;
 }
 
 function fillTemplates(cfg) {
@@ -877,7 +884,7 @@ function renderJob(job) {
 }
 
 $("jobSel").addEventListener("change", () => selectJob($("jobSel").value));
-$("genProfile").addEventListener("change", updateGenCheck);
+$("genLayerHeight").addEventListener("input", updateGenCheck);
 $("optTemplate").addEventListener("change", async () => {
   updateGenCheck();
   if (!currentJob || currentJob.source === "wrapped") return;
@@ -923,11 +930,8 @@ async function doGenerate() {
   $("genBtn").disabled = true;
   logGen("生成中…");
   try {
-    const prof = $("genProfile").value;
-    const genProfile = prof ? (() => {
-      const [lh, lw] = prof.split(",").map(Number);
-      return { layer_height: lh, line_width: lw };
-    })() : null;
+    const lh = parseFloat($("genLayerHeight").value);
+    const genProfile = lh > 0 ? { layer_height: lh } : null;
     const data = await api("/api/generate", { source: $("srcArea").value,
                                               name: $("jobName").value || "model",
                                               template: $("optTemplate").value || null,
