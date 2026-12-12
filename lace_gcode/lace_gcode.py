@@ -58,7 +58,8 @@
   python3 lace_gcode.py --demo --base solid --pattern-layers 2
   python3 lace_gcode.py --pattern "00100/01110/00100" --dot-size 4
 
-出力: <out>.gcode.3mf / <out>.gcode / <out>_preview.png / <out>_report.json
+出力: <out>.gcode.3mf (合成済み) / <out>.gcode (素の本体) /
+      <out>_preview.png / <out>_report.json
 依存: shapely (プレビュー PNG は matplotlib、無ければ省略)。
 """
 from __future__ import annotations
@@ -107,7 +108,7 @@ sys.path.insert(0, str(ENGINE))
 import contour_to_gcode as base  # noqa: E402
 from contour_to_gcode import (  # noqa: E402
     GcodeBuilder, Settings, _cfg_raw, _fmt_num, _point_along_loop,
-    RETRACT_MIN_TRAVEL_LW, assemble_full, apply_config,
+    RETRACT_MIN_TRAVEL_LW, apply_config,
     offset_loops, parse_config_block, post_job, read_plate_gcode,
     split_template, wrap_3mf,
 )
@@ -780,9 +781,9 @@ def main(argv=None) -> int:
                          "(既定 http://localhost:8765)。印刷はサーバー UI "
                          "の右ペインで承認して開始する")
     ap.add_argument("--body-out", type=Path, default=None, metavar="PATH",
-                    help="素の本体 G-code だけをこのファイルに書く "
-                         "(サーバー右ペインのファイル読み込み用。"
-                         "直接送らずに後から投入できる)")
+                    help="素の本体 G-code をこのファイルにも書く "
+                         "(既定の <out>.gcode と同じ内容。置き場所を"
+                         "変えたいとき用)")
     ap.add_argument("--no-purge", action="store_true",
                     help="色変え後のパージパッドを描かない")
     ap.add_argument("--no-preview", action="store_true")
@@ -867,11 +868,9 @@ def main(argv=None) -> int:
     info = wrap_3mf(args.template, body, out_3mf, dummy=dummy_text,
                     layer_count=stats["layers"], filament_mm=total_mm,
                     layer_height=s.layer_height)
-    out_gcode.write_text(
-        assemble_full(dummy_text, body, layer_count=stats["layers"],
-                      filament_mm=total_mm,
-                      layer_height=s.layer_height),
-        encoding="utf-8")
+    # 既定の .gcode は素の本体 (サーバー投入・ファイル読み込み用)。
+    # 合成済み全文は .gcode.3mf の中にある
+    out_gcode.write_text(body, encoding="utf-8")
 
     fil = {}
     for label, e_mm in sorted(gen.filament.items()):
