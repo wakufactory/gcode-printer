@@ -100,10 +100,22 @@ UI_HTML = r"""<!DOCTYPE html>
     <textarea id="srcArea" rows="24" spellcheck="false" style="font-family: ui-monospace, Menlo, monospace; font-size: 12px"></textarea>
     <div class="hint">変数・式マクロ・ブロックマクロが使える小さな言語です。生成オプションは print: ブロックに書きます。文法はリポジトリの MODEL_DSL.md を参照。旧形式の JSON を貼っても読み込めます (モデル部分のみ)。</div>
 
+    <fieldset>
+      <legend>生成設定</legend>
+      <label>層高 (ノズル)</label>
+      <select id="genProfile">
+        <option value="">テンプレートに従う (右ペインの選択)</option>
+        <option value="0.1,0.22">層高 0.1mm (0.2 ノズル・線幅 0.22)</option>
+        <option value="0.2,0.42">層高 0.2mm (0.4 ノズル・線幅 0.42)</option>
+        <option value="0.3,0.62">層高 0.3mm (0.6 ノズル・線幅 0.62)</option>
+      </select>
+      <div class="hint">本体を生成するときの層高と線幅です。温度や流量は右ペインのテンプレートから読みます。テンプレートとの一致は合成時と印刷開始時に確認します。</div>
+    </fieldset>
+
     <div class="row" style="margin-top:10px">
       <button id="genBtn" type="button" class="primary" style="flex:1">生成する</button>
     </div>
-    <div class="hint">生成すると素の G-code 本体がジョブとして右ペインに渡り、右で選んだテンプレートと合成されます。線幅や層高などの生成設定もそのテンプレートから読みます。</div>
+    <div class="hint">生成すると素の G-code 本体がジョブとして右ペインに渡り、右で選んだテンプレートと合成されます。</div>
 
     <div class="row" style="margin-top:10px">
       <button id="saveSrcBtn" type="button">ソースを保存</button>
@@ -883,9 +895,15 @@ async function doGenerate() {
   $("genBtn").disabled = true;
   logGen("生成中…");
   try {
+    const prof = $("genProfile").value;
+    const genProfile = prof ? (() => {
+      const [lh, lw] = prof.split(",").map(Number);
+      return { layer_height: lh, line_width: lw };
+    })() : null;
     const data = await api("/api/generate", { source: $("srcArea").value,
                                               name: $("jobName").value || "model",
-                                              template: $("optTemplate").value || null });
+                                              template: $("optTemplate").value || null,
+                                              gen_profile: genProfile });
     (data.job.warnings || []).forEach(w => logGen("警告: " + w));
     const zc = data.job.wrapped && data.job.wrapped.z_check;
     if (zc && !zc.ok) {
@@ -911,7 +929,15 @@ async function send(kind, dest) {
     log("印刷開始にはプレート確認のチェックが必要です。");
     return;
   }
-  if (kind === "print" && !dry && !confirm("本当に印刷を開始しますか?")) return;
+  if (kind === "print" && !dry) {
+    // テンプレートと生成設定の食い違いは印刷開始時に最終確認する
+    const mismatch = (currentJob.wrapped || {}).mismatch || [];
+    const msg = mismatch.length
+      ? "テンプレートと生成設定が食い違っています:\n" +
+        mismatch.join("\n") + "\nこのまま印刷を開始しますか?"
+      : "本当に印刷を開始しますか?";
+    if (!confirm(msg)) return;
+  }
   log((kind === "print" ? "印刷開始"
        : dest === "root" ? "カード (ルート) へアップロード" : "アップロード") +
       (dry ? " (ドライラン)" : "") + " …");

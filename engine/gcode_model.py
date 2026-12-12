@@ -444,6 +444,12 @@ def main(argv=None) -> int:
     ap.add_argument("--emit-body", action="store_true",
                     help="合成せず素の本体 G-code だけを出力する "
                          "(テンプレートは設定の取り込みにだけ使う)")
+    ap.add_argument("--layer-height", type=float, default=None,
+                    help="層高 mm の上書き (テンプレートの CONFIG より優先。"
+                         "モデリング側で層高を指定し、テンプレートとの"
+                         "一致は印刷時に確認する運用用)")
+    ap.add_argument("--line-width", type=float, default=None,
+                    help="線幅 mm の上書き (テンプレートの CONFIG より優先)")
     ap.add_argument("--filament-index", type=int, default=0)
     ap.add_argument("--no-config", action="store_true")
     args = ap.parse_args(argv)
@@ -467,6 +473,12 @@ def main(argv=None) -> int:
     print(f"mode: {mode}")
 
     s, dummy_text, notes, cfg = setup_settings(args)
+    # 層高・線幅の明示指定はテンプレート CONFIG より優先する
+    # (初層高はテンプレートのまま)。pitch の既定はこの後の層高に従う
+    if args.layer_height:
+        s.layer_height = args.layer_height
+    if args.line_width:
+        s.line_width = args.line_width
     # 本体の生成時設定を機械可読な1行で出す。サーバーがジョブに
     # 記録し、後から別テンプレートで合成するときの整合チェックに使う
     print("body_config: " + json.dumps({

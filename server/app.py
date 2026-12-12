@@ -363,12 +363,14 @@ def create_wrapped_job(name: str, data: bytes, source: str) -> dict:
 
 
 def run_generate(model: dict, options: dict, name: str,
-                 template_name=None, source_text: str | None = None) -> dict:
+                 template_name=None, source_text: str | None = None,
+                 gen_profile: dict | None = None) -> dict:
     """モデリング生成: エンジンから本体だけ受け取り、ジョブ化して合成する。
 
-    テンプレートは生成時の設定 (線幅・層高など) の取り込みにも使う。
-    生成時設定はジョブに記録され、後から別テンプレートで合成する
-    ときの整合チェックに使われる。
+    テンプレートは生成時の設定 (温度・流量など) の取り込みに使う。
+    層高・線幅は gen_profile で明示指定でき、その場合はテンプレート
+    より優先する (モデリング側で決め、テンプレートとの一致は
+    合成時・印刷時に確認する)。生成時設定はジョブに記録される。
     """
     tpl = resolve_template(template_name)
     job = new_job(name, "modeling")
@@ -382,6 +384,11 @@ def run_generate(model: dict, options: dict, name: str,
 
         cmd = [sys.executable, str(ENGINE / "gcode_model.py"), str(inp),
                "--output", str(body_path), "--wrap", str(tpl), "--emit-body"]
+        if gen_profile:
+            if gen_profile.get("layer_height"):
+                cmd += ["--layer-height", str(float(gen_profile["layer_height"]))]
+            if gen_profile.get("line_width"):
+                cmd += ["--line-width", str(float(gen_profile["line_width"]))]
         mode = options.get("mode")
         if mode in ("spiral", "layered"):
             cmd += ["--mode", mode]
@@ -794,14 +801,16 @@ class Handler(BaseHTTPRequestHandler):
                     job = run_generate(model, options,
                                        str(body.get("name") or "model"),
                                        body.get("template"),
-                                       source_text=source)
+                                       source_text=source,
+                                       gen_profile=body.get("gen_profile"))
                 else:
                     model = body.get("model")
                     if not isinstance(model, (dict, list)):
                         return self.fail("source (モデルソース) が必要です")
                     job = run_generate(model, body.get("options") or {},
                                        str(body.get("name") or "model"),
-                                       body.get("template"))
+                                       body.get("template"),
+                                       gen_profile=body.get("gen_profile"))
                 self.send_json({"ok": True, "job": public_job(job, full=True)})
                 return
             if path == "/api/jobs":
