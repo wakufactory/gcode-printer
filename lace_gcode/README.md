@@ -46,6 +46,8 @@ python3 image_to_dots.py art.png --cols 114   # 列数が分かっている場�
 - 検証: 羊の元画像からは既存の `patterns/sheep1.txt` と完全一致。
   合成した 3 色図案をピッチ 7.3 / 11.37 / 13px で描いて JPEG 化した
   ものからも完全復元。依存は numpy と Pillow
+  (システム python3 に無ければ、リポジトリ直下の `.venv` で
+  実行し直す。`.venv` には `start.sh` が numpy / Pillow も入れる)
 
 ## 構成
 

@@ -25,10 +25,29 @@
 依存: numpy, Pillow
 """
 import argparse
+import os
 import sys
+from pathlib import Path
 
-import numpy as np
-from PIL import Image
+# 依存は numpy / Pillow。システム python3 に無い環境 (Mac 等) では、
+# サーバー起動用にリポジトリ直下へ作られる .venv の python で
+# 自分自身を実行し直す。lace_gcode.py と同じ流儀
+# (.venv には start.sh が numpy / Pillow も入れる)
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError:
+    _venv_py = Path(__file__).resolve().parent.parent / ".venv" / "bin" / "python"
+    # .venv/bin/python は実体がシステム python への symlink なので、
+    # resolve() せずパス文字列で比べる
+    if (_venv_py.exists()
+            and Path(sys.executable).absolute() != _venv_py.absolute()
+            and not os.environ.get("IMAGE_TO_DOTS_REEXEC")):
+        os.environ["IMAGE_TO_DOTS_REEXEC"] = "1"
+        os.execv(str(_venv_py), [str(_venv_py), *sys.argv])
+    sys.exit("error: numpy / Pillow がありません。リポジトリ直下で一度 "
+             "./start.sh を実行して .venv を作るか、"
+             "pip install numpy Pillow してください")
 
 
 # ---------- 色の量子化 ----------

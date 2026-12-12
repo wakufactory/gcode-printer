@@ -11,7 +11,8 @@ echo "依存パッケージ用の venv を用意します (初回のみ)…"
 if [ ! -x .venv/bin/python ]; then
   $PY -m venv .venv || { echo "venv の作成に失敗しました"; exit 1; }
 fi
-.venv/bin/python -m pip install -q shapely || {
+# numpy / Pillow は lace_gcode/image_to_dots.py 用 (同じ .venv で実行し直す)
+.venv/bin/python -m pip install -q shapely numpy Pillow || {
   echo "依存パッケージのインストールに失敗しました"
   exit 1
 }
