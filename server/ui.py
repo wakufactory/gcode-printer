@@ -40,11 +40,15 @@ UI_HTML = r"""<!DOCTYPE html>
   @keyframes alertPulse { 0%,100% { filter:brightness(1); } 50% { filter:brightness(1.4); } }
   main { display:grid; grid-template-columns: 380px 1fr; gap:0; flex:1 1 auto; min-height:0; }
   #left { padding:14px 16px; border-right:1px solid var(--bd); overflow-y:auto; }
-  #right { padding:14px 16px; min-width:0; overflow-y:auto; }
+  #right { min-width:0; min-height:0; display:flex; flex-direction:column; }
+  #rightTop { flex:1 1 55%; min-height:0; overflow-y:auto; padding:14px 16px; }
+  #rightBottom { flex:1 1 45%; min-height:0; overflow-y:auto; padding:14px 16px;
+                 border-top:1px solid var(--bd); }
   @media (max-width: 899px) {
     main { display:block; overflow-y:auto; }
     #left { border-right:none; border-bottom:1px solid var(--bd); overflow:visible; }
-    #right { overflow:visible; }
+    #right { display:block; }
+    #rightTop, #rightBottom { overflow:visible; }
   }
   label { display:block; font-size:12px; color:var(--mut); margin:10px 0 3px; }
   input[type=text], input[type=number], select, textarea {
@@ -60,7 +64,7 @@ UI_HTML = r"""<!DOCTYPE html>
   .hint { font-size:11.5px; color:var(--mut); }
   pre { background:var(--pre); border:1px solid var(--bd); border-radius:6px; padding:10px; font-size:12px;
         white-space:pre-wrap; word-break:break-word; max-height:300px; overflow:auto; }
-  #glView { width:100%; height:420px; border:1px solid var(--bd); border-radius:6px; background:var(--pre); display:none; overflow:hidden; }
+  #glView { width:100%; height:min(420px, 50vh); border:1px solid var(--bd); border-radius:6px; background:var(--pre); display:none; overflow:hidden; }
   #glView canvas { display:block; }
   #glView .glerr { padding:12px; font-size:12.5px; color:var(--mut); }
   fieldset { border:1px solid var(--bd); border-radius:6px; margin:12px 0; }
@@ -191,7 +195,10 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
   </section>
 
   <section id="right">
-    <h2 style="font-size:15px;margin-top:0">G-code 印刷</h2>
+   <div id="rightTop">
+    <h2 style="font-size:15px;margin-top:0">プレビュー</h2>
+    <div id="glView"></div>
+    <div class="hint" id="glHint" style="display:none;margin:4px 0 8px">ドラッグ: 回転 / ホイール・ピンチ: 拡縮 / 右ドラッグ: パン</div>
     <fieldset>
       <legend>ジョブ</legend>
       <select id="jobSel"></select>
@@ -211,15 +218,13 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       <div class="hint">選ぶと本体と合成し直します。Studio でスライスした .gcode.3mf を templates/ フォルダに入れると選択肢に出ます。本体の押し出し量は生成時の線幅・層高で決まっているので、違うノズルのテンプレートを選ぶと警告が出ます。</div>
     </fieldset>
 
-    <h2 style="font-size:15px">プレビュー</h2>
-    <div id="glView"></div>
-    <div class="hint" id="glHint" style="display:none;margin:4px 0 8px">ドラッグ: 回転 / ホイール・ピンチ: 拡縮 / 右ドラッグ: パン</div>
     <pre id="statPre">ジョブがありません。左で生成するか、G-code ファイルを読み込んでください。</pre>
     <div class="row">
       <button id="dlBtn" type="button" disabled>.gcode.3mf をダウンロード</button>
     </div>
-
-    <fieldset>
+   </div>
+   <div id="rightBottom">
+    <fieldset style="margin-top:0">
       <legend>プリンタへ送る (LAN / Developer Mode)</legend>
       <label class="chk"><input type="checkbox" id="dryRun" checked> ドライラン (実際には送らない・内容確認のみ)</label>
       <label class="chk"><input type="checkbox" id="calBed" checked> ベッドレベリング <span class="hint" id="defCalBed"></span></label>
@@ -258,6 +263,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
 
     <h3 style="font-size:13px">印刷ログ</h3>
     <pre id="logPre"></pre>
+   </div>
   </section>
 </main>
 
