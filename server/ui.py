@@ -547,7 +547,8 @@ function stateLabel(st) {
 // 積層開始はステージ (stg_cur = 0「積層中」) で判定する。
 // layer_num は準備段階でも 1 になるため、それで判定すると
 // 準備時間が印刷側へ入ってしまう。
-// Studio 等から始めた印刷では出ない
+// Studio 等から始めた印刷では経過は出ないが、残り時間は
+// 観測した層の進み具合から出す (etaText 参照)
 let printStart = null;
 try {
   printStart = JSON.parse(localStorage.getItem("gpPrintStart") || "null");
@@ -741,17 +742,60 @@ function elapsedText(st) {
   }
   return " 経過 準備" + fmtDur((now - printStart.t) / 1000);
 }
+// 開始を見ていない印刷 (Studio から始めた・途中からページを
+// 開いた) でも残り時間だけは出せるよう、ポーリングで観測した
+// 層の進み具合を記録する。一時停止中の時間を進みに含めない
+// よう、RUNNING の間だけ進む時計で測る
+let rateObs = null;
+function noteRate(st) {
+  const state = st.gcode_state || "";
+  const cur = Number(st.layer_num), total = Number(st.total_layer_num);
+  if (!["RUNNING", "PAUSE", "PREPARE"].includes(state) || !cur || !total) {
+    rateObs = null;
+    return;
+  }
+  const name = st.subtask_name || "";
+  const now = Date.now();
+  if (!rateObs || rateObs.name !== name ||
+      cur < rateObs.samples[rateObs.samples.length - 1].layer) {
+    rateObs = { name, runMs: 0, lastT: now, lastState: state,
+                samples: [{ ms: 0, layer: cur }] };
+    return;
+  }
+  if (rateObs.lastState === "RUNNING") rateObs.runMs += now - rateObs.lastT;
+  rateObs.lastT = now;
+  rateObs.lastState = state;
+  const s = rateObs.samples;
+  if (cur > s[s.length - 1].layer) {
+    s.push({ ms: rateObs.runMs, layer: cur });
+    // 直近10分ぶんだけ残す (層あたり時間が変わる区間に追従)
+    while (s.length > 2 && rateObs.runMs - s[0].ms > 600000) s.shift();
+  }
+}
+function observedRemainSec(st) {
+  if (!rateObs || rateObs.samples.length < 2) return 0;
+  const s = rateObs.samples, a = s[0], b = s[s.length - 1];
+  const dl = b.layer - a.layer, dms = b.ms - a.ms;
+  // 2層以上・20秒以上観測できてから出す (粗い推定を避ける)
+  if (dl < 2 || dms < 20000) return 0;
+  const total = Number(st.total_layer_num), cur = Number(st.layer_num);
+  return (dms / 1000) / dl * (total - cur);
+}
 function etaText(st) {
   if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
   const total = Number(st.total_layer_num), cur = Number(st.layer_num);
   if (!total || !cur || cur >= total) return "";
-  if (!startMatches(st) || !printStart.l1) return "";
-  // 残り予想は積層開始以降の経過だけから出す (準備時間は混ぜない)
-  const elapsed = (Date.now() - printStart.l1) / 1000;
-  if (elapsed <= 0) return "";
-  const remain = elapsed * (total - cur) / cur;
-  if (remain <= 0) return "";
-  return " 残り約" + fmtDur(remain);
+  if (startMatches(st) && printStart.l1) {
+    // 残り予想は積層開始以降の経過だけから出す (準備時間は混ぜない)
+    const elapsed = (Date.now() - printStart.l1) / 1000;
+    if (elapsed <= 0) return "";
+    const remain = elapsed * (total - cur) / cur;
+    if (remain <= 0) return "";
+    return " 残り約" + fmtDur(remain);
+  }
+  // 開始を見ていない場合は観測した進み具合から残りだけ出す
+  const remain = observedRemainSec(st);
+  return remain > 0 ? " 残り約" + fmtDur(remain) : "";
 }
 
 let pollTimer = null;
@@ -784,6 +828,7 @@ async function refreshStatus() {
     // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
     noteLayerStart(st);
     notePrintLog(st);
+    noteRate(st);
     // 再開ボタンは一時停止中だけ有効。一時停止を抜けたら
     // ポーズ用アラートも自動で閉じる
     $("resumeBtn").disabled = st.gcode_state !== "PAUSE";
