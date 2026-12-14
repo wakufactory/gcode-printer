@@ -84,7 +84,7 @@ UI_HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-<div id="alertBanner" style="display:none"><span id="alertText"></span><button id="alertClose" type="button">閉じる</button></div>
+<div id="alertBanner" style="display:none"><span id="alertText"></span><button id="alertResume" type="button" style="display:none">印刷を再開</button><button id="alertClose" type="button">閉じる</button></div>
 <header>
   <h1>G-codeモデリング &amp; 印刷</h1>
   <button id="notifyBtn" type="button">通知: オフ</button>
@@ -238,6 +238,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
       </div>
       <div class="hint">アップロード先はプリンタの microSD の /cache/ です。「カードへ送る (ルート)」はカードのルートに置くので、プリンタの画面のファイル一覧から選んで印刷できます (その場合は校正のチェックは効きません)。印刷開始は、プリンタが待機中のときだけ実行されます。</div>
       <div class="row" style="margin-top:8px">
+        <button id="resumeBtn" type="button" disabled>一時停止を再開</button>
         <button id="stopBtn" type="button" class="danger">印刷を中止</button>
       </div>
       <div class="hint">実行中の印刷を止めます (生成ジョブを選んでいなくても使えます)。</div>
@@ -664,11 +665,14 @@ $("notifyBtn").addEventListener("click", async () => {
 // 交互に切り替える。閉じるボタンで止まる
 const baseTitle = document.title;
 let alertTimer = null;
-function showAlert(text, kind) {
+let alertIsPause = false;
+function showAlert(text, kind, withResume) {
   const b = $("alertBanner");
   $("alertText").textContent = text;
   b.className = kind || "";
   b.style.display = "block";
+  alertIsPause = !!withResume;
+  $("alertResume").style.display = withResume ? "" : "none";
   if (!alertTimer) {
     let on = false;
     alertTimer = setInterval(() => {
@@ -679,12 +683,23 @@ function showAlert(text, kind) {
 }
 function hideAlert() {
   $("alertBanner").style.display = "none";
+  alertIsPause = false;
   if (alertTimer) { clearInterval(alertTimer); alertTimer = null; }
   document.title = baseTitle;
 }
 $("alertClose").addEventListener("click", hideAlert);
+async function resumePrint() {
+  try {
+    const data = await api("/api/printer/resume",
+                           { dry_run: $("dryRun").checked });
+    log("印刷再開: " + JSON.stringify(data.result));
+    hideAlert();
+    setTimeout(refreshStatus, 1500);
+  } catch (e) { log("再開エラー: " + e.message); }
+}
+$("alertResume").addEventListener("click", resumePrint);
+$("resumeBtn").addEventListener("click", resumePrint);
 function notifyState(st) {
-  if (!notifyEnabled) return;
   const titles = { FINISH: "印刷が完了しました",
                    FAILED: "印刷エラーが発生しました",
                    PAUSE: "印刷が一時停止しました" };
@@ -692,6 +707,13 @@ function notifyState(st) {
   if (!title) return;
   const name = st.subtask_name || (printStart && printStart.name) || "";
   const body = (name ? name + " — " : "") + stateLabel(st);
+  // 一時停止は色変え等の操作待ちなので、通知ではなく再開ボタン
+  // つきアラートで知らせる (通知オフでも出す)
+  if (st.gcode_state === "PAUSE") {
+    showAlert(title + "（" + body + "）", "warn", true);
+    return;
+  }
+  if (!notifyEnabled) return;
   if (("Notification" in window) && Notification.permission === "granted") {
     try {
       new Notification(title, { body, tag: "gp-printer-state" });
@@ -701,8 +723,7 @@ function notifyState(st) {
   // 通知がブロックされている・使えない場合は、派手な
   // アラートで代わりに知らせる
   showAlert(title + "（" + body + "）",
-            st.gcode_state === "FAILED" ? "err"
-            : st.gcode_state === "PAUSE" ? "warn" : "ok");
+            st.gcode_state === "FAILED" ? "err" : "ok");
 }
 function fmtDur(sec) {
   if (sec < 60) return "1分未満";
@@ -763,6 +784,10 @@ async function refreshStatus() {
     // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
     noteLayerStart(st);
     notePrintLog(st);
+    // 再開ボタンは一時停止中だけ有効。一時停止を抜けたら
+    // ポーズ用アラートも自動で閉じる
+    $("resumeBtn").disabled = st.gcode_state !== "PAUSE";
+    if (alertIsPause && st.gcode_state !== "PAUSE") hideAlert();
     const lines = ["プリンタ: " + cfg.host,
                    "状態=" + stateLabel(st)];
     if (st.layer_num != null && st.total_layer_num) {

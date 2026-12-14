@@ -402,6 +402,30 @@ def stop_print(cfg: dict, dry_run: bool = False) -> dict:
     return {"stopped": True, "state_after": after.get("gcode_state")}
 
 
+def resume_print(cfg: dict, dry_run: bool = False) -> dict:
+    """一時停止中の印刷を再開する (MQTT の print resume コマンド)。
+
+    手動色変え (M400 U1) のポーズからの再開もこれでできる。
+    """
+    payload = {"print": {"sequence_id": "0", "command": "resume",
+                         "param": ""}}
+    if dry_run:
+        host = str(cfg.get("printer", {}).get("host") or "(未設定)")
+        return {"dry_run": True, "action": "resume", "host": host,
+                "payload": payload}
+    host, serial, code = _printer(cfg)
+    client = MqttClient(host, 8883, "bblp", code)
+    try:
+        client.connect()
+        client.publish(f"device/{serial}/request", json.dumps(payload))
+        after = collect_print_state(client, serial, seconds=4.0)
+    except MqttError as e:
+        raise SenderError(f"印刷再開コマンドの送信に失敗しました: {e}")
+    finally:
+        client.disconnect()
+    return {"resumed": True, "state_after": after.get("gcode_state")}
+
+
 def set_light(cfg: dict, on: bool, dry_run: bool = False) -> dict:
     """チャンバーライトのオン/オフ (MQTT の system ledctrl コマンド)。"""
     payload = {"system": {

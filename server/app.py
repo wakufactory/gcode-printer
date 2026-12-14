@@ -33,6 +33,7 @@
   POST /api/camera/power        カメラポンプの開始/停止 {on: bool}
   POST /api/printer/light       チャンバーライト {on: bool}
   POST /api/printer/stop        印刷中止 (MQTT, confirm 必須)
+  POST /api/printer/resume      一時停止の再開 (MQTT)
   GET  /api/config              設定状態 (アクセスコードは返さない)
 
 モデリング生成は engine/gcode_model.py をサブプロセスで呼び
@@ -824,6 +825,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/printer/light":
                 result = snd.set_light(load_cfg(), bool(body.get("on")),
                                        dry_run=bool(body.get("dry_run", False)))
+                self.send_json({"ok": True, "result": result})
+                return
+            if path == "/api/printer/resume":
+                result = snd.resume_print(
+                    load_cfg(), dry_run=bool(body.get("dry_run", False)))
                 self.send_json({"ok": True, "result": result})
                 return
             if path == "/api/printer/stop":
