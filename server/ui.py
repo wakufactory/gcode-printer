@@ -27,7 +27,7 @@ UI_HTML = r"""<!DOCTYPE html>
          display:flex; flex-direction:column; height:100vh; }
   header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--bd); flex-wrap:wrap; background:var(--panel); flex:0 0 auto; }
   header h1 { font-size:16px; margin:0; }
-  #printerPill { font-size:12px; color:var(--mut); }
+  #printerPill { font-size:13px; line-height:1.7; white-space:pre-line; }
   /* 通知が使えないときの代替アラート。目立つように画面上部に
      固定して点滅させる。閉じるまで消えない */
   #alertBanner { position:fixed; top:0; left:0; right:0; z-index:999;
@@ -87,8 +87,6 @@ UI_HTML = r"""<!DOCTYPE html>
 <div id="alertBanner" style="display:none"><span id="alertText"></span><button id="alertClose" type="button">閉じる</button></div>
 <header>
   <h1>G-codeモデリング &amp; 印刷</h1>
-  <span id="printerPill">プリンタ: 確認中…</span>
-  <button id="statusBtn" type="button">状態を更新</button>
   <button id="notifyBtn" type="button">通知: オフ</button>
 </header>
 <main>
@@ -246,18 +244,24 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
     </fieldset>
 
     <fieldset>
-      <legend>カメラ</legend>
-      <div class="row">
-        <button id="camBtn" type="button">カメラを表示</button>
-        <span id="camState" class="hint"></span>
-      </div>
-      <img id="camImg" alt="プリンタのカメラ映像" style="width:100%; display:none; border-radius:6px; margin-top:8px">
-      <div class="hint">A1 mini のカメラは 0.5〜1 fps 程度の静止画ストリームです。表示中はサーバーがプリンタのカメラに接続し続けます。</div>
-      <div class="row" style="margin-top:8px">
-        <label style="display:flex; align-items:center; gap:6px; margin:0">
-          <input type="checkbox" id="lightChk" style="width:auto"> チャンバーライト
-        </label>
-        <span id="lightState" class="hint"></span>
+      <legend>プリンタ状態 / カメラ</legend>
+      <div style="display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap">
+        <div style="flex:0 0 190px; display:flex; flex-direction:column; gap:8px">
+          <div id="printerPill">プリンタ: 確認中…</div>
+          <button id="statusBtn" type="button">状態を更新</button>
+          <label style="display:flex; align-items:center; gap:6px; margin:0">
+            <input type="checkbox" id="lightChk" style="width:auto"> チャンバーライト
+          </label>
+          <span id="lightState" class="hint"></span>
+        </div>
+        <div style="flex:1 1 260px; min-width:0">
+          <div class="row">
+            <button id="camBtn" type="button">カメラを表示</button>
+            <span id="camState" class="hint"></span>
+          </div>
+          <img id="camImg" alt="プリンタのカメラ映像" style="width:100%; display:none; border-radius:6px; margin-top:8px">
+          <div class="hint">A1 mini のカメラは 0.5〜1 fps 程度の静止画ストリームです。表示中はサーバーがプリンタのカメラに接続し続けます。</div>
+        </div>
       </div>
     </fieldset>
 
@@ -759,18 +763,20 @@ async function refreshStatus() {
     // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
     noteLayerStart(st);
     notePrintLog(st);
-    let prog = "";
+    const lines = ["プリンタ: " + cfg.host,
+                   "状態=" + stateLabel(st)];
     if (st.layer_num != null && st.total_layer_num) {
       const pct = Math.round(100 * st.layer_num / st.total_layer_num);
-      prog = " 層=" + st.layer_num + "/" + st.total_layer_num +
-             " (" + pct + "%)" + elapsedText(st) + etaText(st);
+      lines.push("層=" + st.layer_num + "/" + st.total_layer_num +
+                 " (" + pct + "%)");
+      const el = (elapsedText(st) + etaText(st)).trim();
+      if (el) lines.push(el);
     }
     // 温度は小数点以下を四捨五入して整数で表示する
     const fmtTemp = v => (v == null || isNaN(Number(v))) ? "?" : String(Math.round(Number(v)));
-    $("printerPill").textContent =
-      "プリンタ: " + cfg.host + " 状態=" + stateLabel(st) +
-      prog +
-      " ノズル=" + fmtTemp(st.nozzle_temper) + "℃ ベッド=" + fmtTemp(st.bed_temper) + "℃";
+    lines.push("ノズル=" + fmtTemp(st.nozzle_temper) + "℃");
+    lines.push("ベッド=" + fmtTemp(st.bed_temper) + "℃");
+    $("printerPill").textContent = lines.join("\n");
     // ライトの実状態をスイッチに同期 (操作直後は上書きしない)
     if (Array.isArray(st.lights_report) && Date.now() - lastLightToggle > 5000) {
       const cl = st.lights_report.find(v => v.node === "chamber_light");
