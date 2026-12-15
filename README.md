@@ -241,6 +241,7 @@ gcode_printer_mac/
 │  ├─ model_dsl.py         モデルソース (DSL) → JSON 変換器
 │  ├─ contour_to_gcode.py  積層型エンジン
 │  ├─ onestroke_gcode.py   スパイラル一筆書きエンジン
+│  ├─ script_gcode.py      script: ブロックの状態機械インタプリタ
 │  └─ gcode_wrap.py        汎用部: 本体とテンプレートの合成 (標準ライブラリのみ、CLI つき)
 ├─ templates/           wrap 用テンプレート置き場 (UI で選択)
 │  ├─ PLA-02-35 / PLA-04-35 / PLA-06-35  PLA 低温プレート35℃ (小さい造形用)

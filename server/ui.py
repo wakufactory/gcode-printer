@@ -154,7 +154,15 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <tr><td><code>points</code> 点列</td><td>本体に <code>x, y, z</code> の行 (z は省略可)</td><td>—</td></tr>
         <tr><td><code>layers</code> 層の輪郭</td><td>本体に図形の行 (1行 = 1層)</td><td>—</td></tr>
         <tr><td><code>parts</code> 配置つき回転体</td><td>中に <code>revolve:</code> を複数。各 part は revolve のキー + <code>at: x, y</code> (配置) + <code>h0</code> (開始高さ)</td><td>z, t (part ごと)</td></tr>
+        <tr><td><code>script</code> 状態機械型</td><td>手順を文で書く (下記)。print の mode / pitch / walls 等は効かない</td><td>x, y, z (現在位置), lw, lh, flh</td></tr>
       </table>
+      <h4>script ブロック</h4>
+      <ul>
+        <li>代入 <code>名前 = 式</code> (<code>z = 式</code> は現在高さの設定)、<code>for i in range(a, b):</code>、<code>if 式:</code> / <code>else:</code>、<code>def 名前(args):</code> サブルーチン</li>
+        <li>状態: <code>speed:</code> 速度 mm/s、<code>bead:</code> ビード厚 mm (既定は層高、空中ストランドは 0.8*lw 程度)、<code>flow:</code> 流量倍率、<code>fan:</code> %、<code>temp:</code> / <code>bed:</code> ℃、<code>hop:</code> mm、<code>retract_len:</code> mm</li>
+        <li>コマンド: <code>move(x, y[, z])</code> トラベル (長い移動は自動リトラクト+ホップ)、<code>line(x, y[, z])</code> 押し出し (speed=/bead=/flow= で区間上書き)、<code>move_rel</code> / <code>line_rel</code>、<code>rect(w, h, walls=, cx=, cy=)</code>、<code>ring(r, walls=, cx=, cy=, seg=)</code>、<code>pause()</code>、<code>retract()</code> / <code>unretract()</code>、<code>dwell(sec)</code>、<code>raw: 行</code></li>
+        <li>層マーカーは z が層境界を跨いだとき自動。座標は中心原点</li>
+      </ul>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
       <ul>
@@ -374,6 +382,36 @@ const SAMPLES = {
     "    at: -18, 0",
     "    h_max: 20",
     "    r: 9"
+  ].join("\n"),
+  "格子ブリッジ (script)": [
+    "# 状態機械型: 手順をそのまま書く",
+    "pitch = 2",
+    "half = 10",
+    "script:",
+    "  speed: 25",
+    "  for layer in range(12):",
+    "    z = flh + lh * layer",
+    "    rect(20, 20, walls=2)",
+    "  for layer in range(2):",
+    "    z = flh + lh * (12 + layer)",
+    "    move(-half, half, z)",
+    "    line(half, half, z)",
+    "    move(half, -half, z)",
+    "    line(-half, -half, z)",
+    "  bead: 0.8 * lw",
+    "  move(-half, -8, 2.57)",
+    "  for i in range(9):",
+    "    y = -8 + pitch * i",
+    "    line(half if i % 2 == 0 else -half, y, 2.57)",
+    "    if i < 8:",
+    "      move(half if i % 2 == 0 else -half, y + pitch, 2.57)",
+    "  move(half, half, 2.91)",
+    "  move(-8, half, 2.91)",
+    "  for i in range(9):",
+    "    x = -8 + pitch * i",
+    "    line(x, -half if i % 2 == 0 else half, 2.91)",
+    "    if i < 8:",
+    "      move(x + pitch, -half if i % 2 == 0 else half, 2.91)"
   ].join("\n")
 };
 Object.keys(SAMPLES).forEach(name => {

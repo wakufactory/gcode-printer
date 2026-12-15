@@ -54,7 +54,7 @@ model: pipe(12, 8, 20)
   - `def 名前(引数, ...):` — ブロックマクロ。本体はインデントした
     モデルブロック1つ
   - `revolve:` / `curve:` / `strand:` / `points:` / `layers:` /
-    `parts:` — モデルブロック
+    `parts:` / `script:` — モデルブロック
   - `print:` — 生成オプションブロック
   - `model: マクロ名(引数, ...)` — ブロックマクロの呼び出し
 - モデルはファイルに1つだけです。モデルブロックを直接書くか、
@@ -228,6 +228,81 @@ parts:
     at: -18, 0
     h_max: 20
     r: 9
+```
+
+### script (状態機械型の手順記述)
+
+形を宣言するのではなく、生成手順そのものを書くブロックです。
+現在位置・速度・ビード厚・流量・ファン・リトラクトを状態として
+持ち、コマンドで本体 G-code を直接組み立てます。格子ブリッジの
+ような実験はこちらの方が素直に書けます。`print:` の mode / pitch /
+walls 等は効きません (速度やビードは script 内の状態で決まります)。
+speed_factor / flow_factor / absolute は効きます。
+
+文は1行1つ、インデントでブロックを作ります。
+
+| 文 | 説明 |
+|---|---|
+| `名前 = 式` | 変数代入 (`+= -= *= /=` も可)。`z = 式` は現在高さの設定で、次の移動・描画に反映されます |
+| `for i in range(a, b):` | 繰り返し (range の引数は式、1〜3個) |
+| `if 式:` / `else:` | 条件分岐 |
+| `def 名前(args):` | サブルーチン定義。呼び出しは `名前(...)` の行 |
+| `speed: 式` | 以降の押し出し速度 mm/s。未指定なら初層速度/通常速度を高さで自動切替 |
+| `bead: 式` | ビード厚 mm (押し出し換算の厚み)。既定は層高。空中ストランドは `0.8*lw` 程度 |
+| `flow: 式` | 流量倍率。既定 1 |
+| `fan: 式` | ファン % (即時 M106)。指定するとテンプレート由来のファン切替は止まります |
+| `temp: 式` / `bed: 式` | ノズル/ベッド温度 ℃ (即時 M104/M140)。指定すると2層目温度切替は止まります |
+| `hop: 式` | トラベル時の Z ホップ mm。既定は設定値 (0.4)。0 で無効 |
+| `retract_len: 式` | リトラクト量 mm。既定はテンプレート由来 |
+| `raw: <行>` | G-code をそのまま1行出します |
+| `move(x, y[, z])` | トラベル。線幅×2.4 より長い移動は自動リトラクト+ホップ |
+| `line(x, y[, z])` | 押し出し移動。`speed=` / `bead=` / `flow=` でその区間だけ上書き可 |
+| `move_rel(dx, dy[, dz])` / `line_rel(...)` | 相対移動 |
+| `rect(w, h, walls=, cx=, cy=)` | 現在の z で矩形の壁を描きます (中心 cx, cy、既定 0, 0) |
+| `ring(r, walls=, cx=, cy=, seg=)` | 現在の z で円の壁を描きます |
+| `pause()` | M400 U1 (手動色変え等。再開はプリンタ画面かサーバーの再開ボタン) |
+| `retract()` / `unretract()` | 明示リトラクト |
+| `dwell(sec)` | G4 待機 |
+
+式では変数に加えて `x` / `y` / `z` (現在位置。同名の変数を代入
+したらそちらが優先)、`lw` (線幅)、`lh` (層高)、`flh` (初層高) と
+通常の数学関数・noise が使えます。トップレベルの定数と式マクロも
+使えます。座標は中心原点のモデル座標です。
+
+層マーカーは z が層境界を跨いだときに自動で出ます (単調増加のみ。
+枠の上から少し低い高さへ糸を張っても層表示は逆戻りしません)。
+ベッド範囲外・z が低すぎる座標は警告になります。
+
+例: 格子ブリッジ (20×20mm枠 + 2mm間隔の織物状ストランド)
+
+```
+pitch = 2
+half = 10
+script:
+  speed: 25
+  for layer in range(12):
+    z = flh + lh * layer
+    rect(20, 20, walls=2)
+  for layer in range(2):
+    z = flh + lh * (12 + layer)
+    move(-half, half, z)
+    line(half, half, z)
+    move(half, -half, z)
+    line(-half, -half, z)
+  bead: 0.8 * lw
+  move(-half, -8, 2.57)
+  for i in range(9):
+    y = -8 + pitch * i
+    line(half if i % 2 == 0 else -half, y, 2.57)
+    if i < 8:
+      move(half if i % 2 == 0 else -half, y + pitch, 2.57)
+  move(half, half, 2.91)
+  move(-8, half, 2.91)
+  for i in range(9):
+    x = -8 + pitch * i
+    line(x, -half if i % 2 == 0 else half, 2.91)
+    if i < 8:
+      move(x + pitch, -half if i % 2 == 0 else half, 2.91)
 ```
 
 ## print ブロック (生成オプション)

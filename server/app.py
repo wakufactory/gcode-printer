@@ -466,7 +466,7 @@ def run_generate(model: dict, options: dict, name: str,
             m = re.search(rf"^{key}: (\{{.*\}})$", log, re.M)
             return json.loads(m.group(1)) if m else None
 
-        mm = re.search(r"^mode: (spiral|layered)$", log, re.M)
+        mm = re.search(r"^mode: (spiral|layered|script)$", log, re.M)
         body_text = body_path.read_text(encoding="utf-8", errors="replace")
         set_body(job, body_text, stats=_machine_json("body_stats"),
                  gen_config=_machine_json("body_config"),

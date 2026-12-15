@@ -47,7 +47,7 @@ STR_CHOICES = {"mode": ("spiral", "layered"),
                "infill": ("none", "solid", "disk"),
                "seam": ("back", "corner")}
 BLOCK_KINDS = ("revolve", "curve", "strand", "points", "layers", "parts",
-               "print")
+               "script", "print")
 
 _IDENT = r"[A-Za-z_]\w*"
 _NUM_RE = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
@@ -454,7 +454,24 @@ def _parse_parts(body, ctx: Context) -> dict:
     return {"type": "parts", "parts": parts}
 
 
+def _parse_script(body, ctx: Context) -> dict:
+    """script: 本体は文の列としてそのまま渡す (実行はエンジン側)。
+
+    トップレベルの定数と式マクロは初期環境として一緒に渡す。
+    インデントはブロック内最小値を 0 に正規化する。
+    """
+    if not body:
+        raise _err(1, "script が空です")
+    base_indent = min(ind for _ln, ind, _t in body)
+    lines = [[ln, ind - base_indent, text] for ln, ind, text in body]
+    return {"type": "script", "lines": lines,
+            "vars": dict(ctx.vars),
+            "funcs": {n: [p, b] for n, (p, b, _ln) in ctx.funcs.items()}}
+
+
 def _parse_model_block(kind: str, body, ctx: Context) -> dict:
+    if kind == "script":
+        return _parse_script(body, ctx)
     if kind == "points":
         return _parse_points(body, ctx)
     if kind == "layers":
@@ -493,7 +510,7 @@ def _expand_macro(name: str, arg_texts: list[str], ctx: Context,
         substituted.append((blineno, bind, t))
     if not substituted:
         raise _err(lineno, f"マクロ '{name}' の本体が空です")
-    hm = re.fullmatch(r"(revolve|curve|strand|points|layers|parts)\s*:", substituted[0][2])
+    hm = re.fullmatch(r"(revolve|curve|strand|points|layers|parts|script)\s*:", substituted[0][2])
     if not hm:
         raise _err(lineno, f"マクロ '{name}' の本体はモデルブロックで"
                            "始めてください")
@@ -539,7 +556,7 @@ def parse(text: str):
             ctx.check_name(name, lineno)
             ctx.vars[name] = ctx.eval_num(m.group(2), lineno)
             continue
-        m = re.fullmatch(r"(revolve|curve|strand|points|layers|parts|print)\s*:", content)
+        m = re.fullmatch(r"(revolve|curve|strand|points|layers|parts|script|print)\s*:", content)
         if m:
             kind = m.group(1)
             body, i = _collect_body(lines, i, 0)

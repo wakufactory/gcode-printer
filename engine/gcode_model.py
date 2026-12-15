@@ -8,6 +8,7 @@
   parts    {"parts": [revolve + "at"/"h0", ...]} 配置つき回転体の集合 (layered 専用)
   strand   {"x": "式", "y": "式", "h_max": mm} 1本の上昇曲線
   curve    {"x": "式", "y": "式", "turns": n}  層レベル z の x(z), y(z)
+  script   {"lines": [[行番号, インデント, 文], ...]} 状態機械型の手順記述
 
 生成方式 (--mode):
   spiral   スパイラル一筆書き
@@ -42,6 +43,7 @@ from pathlib import Path
 
 import contour_to_gcode as base
 import onestroke_gcode as ost
+import script_gcode
 from contour_to_gcode import Settings
 
 
@@ -402,6 +404,55 @@ def setup_settings(args):
     return s, dummy_text, notes, cfg
 
 
+def run_script(data: dict, args) -> int:
+    """script 入力: 状態機械インタプリタで本体を直接生成する。
+
+    mode / pitch / walls 等の宣言型オプションは効かない
+    (速度やビードは script 内の状態で決まる)。
+    """
+    print("mode: script")
+    s, dummy_text, notes, cfg = setup_settings(args)
+    if args.layer_height:
+        s.layer_height = args.layer_height
+    if args.line_width:
+        s.line_width = args.line_width
+    print("body_config: " + json.dumps({
+        "line_width": s.line_width,
+        "layer_height": s.layer_height,
+        "first_layer_height": s.first_layer_height,
+        "filament_type": base._cfg_raw(cfg, "filament_type",
+                                       args.filament_index),
+    }))
+    if args.flow_factor != 1.0:
+        s.flow_ratio *= args.flow_factor
+        print(f"flow factor: {args.flow_factor:.2f} "
+              f"(flow ratio {s.flow_ratio:.3f})")
+    try:
+        body, stats = script_gcode.build_script_body(
+            data, s, absolute=args.absolute,
+            speed_factor=args.speed_factor)
+    except script_gcode.ScriptError as e:
+        print(f"error: script {e}", file=sys.stderr)
+        return 2
+    for w in stats.pop("warnings", []):
+        print(w)
+    if (s.max_volumetric_speed
+            and stats["max_volumetric_mm3s"] > s.max_volumetric_speed * 1.05):
+        print(f"warning: 最大体積流量 {stats['max_volumetric_mm3s']:.1f}mm3/s"
+              f" がキャップ {s.max_volumetric_speed:.1f}mm3/s を超えています")
+    emit(body, s, args, dummy_text, stats["layers"],
+         stats["filament_mm"], spiral=False)
+    print(f"segments={stats['segments']} path={stats['path_mm']:.1f}mm "
+          f"Z {stats['z_min']:.2f}..{stats['z_max']:.2f}mm "
+          f"filament={stats['filament_mm']:.1f}mm "
+          f"({stats['filament_g']:.2f}g)")
+    if notes:
+        print("config applied:")
+        for n in notes:
+            print(f"  {n}")
+    return 0
+
+
 # ---------------------------------------------------------------- 本体
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
@@ -457,6 +508,8 @@ def main(argv=None) -> int:
 
     data = json.loads(args.input.read_text(encoding="utf-8"))
     itype = detect_type(data)
+    if itype == "script":
+        return run_script(data, args)
     # r_in (穴) がある revolve は spiral では扱えないため、方式が
     # 未指定なら layered を既定にする。parts は layered 専用
     mode = args.mode or ("layered" if itype in ("layers", "parts")
