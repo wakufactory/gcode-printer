@@ -23,7 +23,10 @@
   POST /api/jobs/<id>/wrap      テンプレートを選んで合成 {template}
   POST /api/jobs/<id>/delete    ジョブ削除
   GET  /api/jobs/<id>/file      合成済み .gcode.3mf のダウンロード
-  GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間)
+  GET  /api/jobs/<id>/path      WebGL プレビュー用のパス (押し出し区間+
+                                各区間の元行番号と層番号)
+  GET  /api/jobs/<id>/gcode     プレビュー対応表示用の G-code テキスト
+                                (本体、無ければ合成済み plate)
   POST /api/jobs/<id>/upload    プリンタへアップロードのみ (FTPS)
   POST /api/jobs/<id>/print     アップロード + 印刷開始 (MQTT, confirm 必須)
   GET  /api/printer/status      プリンタ状態 (MQTT)
@@ -565,6 +568,22 @@ def check_tail_z(gcode_text: str) -> dict:
 _PATH_MAX_SEGMENTS = 150_000
 
 
+def job_gcode_text(job: dict) -> str:
+    """プレビュー/ダンプの元になる G-code テキスト。
+
+    本体があれば本体、無ければ合成済み .gcode.3mf の plate。
+    extract_path の行番号はこのテキストに対するもの。
+    """
+    body_path = job["_dir"] / "body.gcode"
+    if body_path.exists():
+        return body_path.read_text(encoding="utf-8", errors="replace")
+    with zipfile.ZipFile(wrapped_path(job)) as z:
+        names = [n for n in z.namelist() if n.endswith("plate_1.gcode")]
+        if not names:
+            raise snd.SenderError("3MF 内に G-code が見つかりません")
+        return z.read(names[0]).decode("utf-8", "replace")
+
+
 def extract_path(job: dict) -> dict:
     """押し出し区間を取り出して WebGL プレビュー用に返す。
 
@@ -578,22 +597,22 @@ def extract_path(job: dict) -> dict:
     d = job["_dir"]
     cache = d / "path.json"
     if cache.exists():
-        return json.loads(cache.read_text(encoding="utf-8"))
-    body_path = d / "body.gcode"
-    if body_path.exists():
-        text = body_path.read_text(encoding="utf-8", errors="replace")
-    else:
-        with zipfile.ZipFile(wrapped_path(job)) as z:
-            names = [n for n in z.namelist() if n.endswith("plate_1.gcode")]
-            if not names:
-                raise snd.SenderError("3MF 内に G-code が見つかりません")
-            text = z.read(names[0]).decode("utf-8", "replace")
+        cached = json.loads(cache.read_text(encoding="utf-8"))
+        if "lines" in cached:   # 旧キャッシュ (行番号なし) は作り直す
+            return cached
+    text = job_gcode_text(job)
 
     segs: list[float] = []
+    seg_lines: list[int] = []   # 区間ごとの元 G-code 行番号 (1始まり)
+    seg_layers: list[int] = []  # 区間ごとの層番号
+    layer = 0
     x = y = z = e = 0.0
     absolute_e = True   # 既定は絶対 E (M83 で相対に切り替わる)
     relative_xyz = False
-    for raw in text.splitlines():
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if raw.startswith("; CHANGE_LAYER"):
+            layer += 1
+            continue
         if not raw or raw[0] in "; ":
             continue
         line = raw.split(";", 1)[0].strip()
@@ -637,6 +656,8 @@ def extract_path(job: dict) -> dict:
                 and 0.0 <= z <= 250.0 and 0.0 <= nz <= 250.0):
             segs += [round(x, 2), round(y, 2), round(z, 2),
                      round(nx, 2), round(ny, 2), round(nz, 2)]
+            seg_lines.append(lineno)
+            seg_layers.append(max(layer, 1))
         x, y, z = nx, ny, nz
 
     nseg = len(segs) // 6
@@ -644,13 +665,17 @@ def extract_path(job: dict) -> dict:
         stride = -(-nseg // _PATH_MAX_SEGMENTS)
         segs = [v for i in range(0, nseg, stride)
                 for v in segs[i * 6:(i + 1) * 6]]
+        seg_lines = seg_lines[::stride]
+        seg_layers = seg_layers[::stride]
         nseg = len(segs) // 6
     if nseg:
         xs, ys, zs = segs[0::3], segs[1::3], segs[2::3]
         bbox = [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
     else:
         bbox = [0, 0, 0, 0, 0, 0]
-    result = {"segments": segs, "count": nseg, "bbox": bbox}
+    result = {"segments": segs, "count": nseg, "bbox": bbox,
+              "lines": seg_lines, "layers": seg_layers,
+              "layer_count": max(seg_layers) if seg_layers else 0}
     cache.write_text(json.dumps(result), encoding="utf-8")
     return result
 
@@ -758,13 +783,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail("ジョブが見つかりません", 404)
                 self.send_json({"ok": True, "job": public_job(job, full=True)})
                 return
-            m = re.fullmatch(r"/api/jobs/([^/]+)/(file|path)", path)
+            m = re.fullmatch(r"/api/jobs/([^/]+)/(file|path|gcode)", path)
             if m:
                 job = JOBS.get(m.group(1))
                 if not job:
                     return self.fail("ジョブが見つかりません", 404)
                 if m.group(2) == "path":
                     self.send_json({"ok": True, **extract_path(job)})
+                    return
+                if m.group(2) == "gcode":
+                    body = job_gcode_text(job).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type",
+                                     "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
                     return
                 target = wrapped_path(job)
                 body = target.read_bytes()

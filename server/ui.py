@@ -67,6 +67,17 @@ UI_HTML = r"""<!DOCTYPE html>
   #glView { width:100%; height:min(420px, 50vh); border:1px solid var(--bd); border-radius:6px; background:var(--pre); display:none; overflow:hidden; }
   #glView canvas { display:block; }
   #glView .glerr { padding:12px; font-size:12.5px; color:var(--mut); }
+  #dumpView { height:220px; overflow:auto; position:relative; margin-top:6px;
+    border:1px solid var(--bd); border-radius:6px; background:var(--pre);
+    font-family:ui-monospace, Menlo, monospace; font-size:11.5px; }
+  #dumpInner { position:relative; }
+  .dumpLine { position:absolute; left:0; right:0; height:16px; line-height:16px;
+    white-space:pre; cursor:pointer; padding:0 6px; }
+  .dumpLine:hover { background:#23252c; }
+  .dumpLine.cur { background:#7a4d00; color:#fff; }
+  .dumpLine .ln { color:var(--mut); display:inline-block; width:52px;
+    text-align:right; margin-right:10px; user-select:none; }
+  .dumpLine.cur .ln { color:#ffd9a0; }
   fieldset { border:1px solid var(--bd); border-radius:6px; margin:12px 0; }
   legend { font-size:12px; color:var(--mut); padding:0 6px; }
   .chk { display:flex; gap:6px; align-items:center; font-size:13px; color:#e6e8ea; margin:6px 0; }
@@ -205,6 +216,18 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
     <h2 style="font-size:15px;margin-top:0">プレビュー</h2>
     <div id="glView"></div>
     <div class="hint" id="glHint" style="display:none;margin:4px 0 8px">ドラッグ: 回転 / ホイール・ピンチ: 拡縮 / 右ドラッグ: パン</div>
+    <div id="scrubRow" style="display:none;margin:4px 0 8px">
+      <div class="row">
+        <button id="prevLayerBtn" type="button">前の層</button>
+        <input type="range" id="scrub" min="0" max="0" value="0" style="flex:1;min-width:80px">
+        <button id="nextLayerBtn" type="button">次の層</button>
+        <button id="scrubAllBtn" type="button">全体</button>
+        <button id="dumpBtn" type="button">G-code</button>
+      </div>
+      <div class="hint" id="scrubInfo"></div>
+      <div id="dumpView" style="display:none"><div id="dumpInner"></div></div>
+      <div class="hint" id="dumpHint" style="display:none">行をクリックするとプレビューがその位置まで進みます。スライダーを動かすと対応する行がハイライトされます。</div>
+    </div>
     <fieldset>
       <legend>ジョブ</legend>
       <select id="jobSel"></select>
@@ -939,6 +962,121 @@ async function refreshJobs(selectId) {
   await selectJob(target);
 }
 
+// ---- プレビュー対応表示 (スライダー + G-code ダンプ) ----
+// 区間ごとに元 G-code の行番号と層番号を持ち、スライダー位置と
+// ダンプのハイライト行、プレビューの描画範囲を同期させる
+let segLines = [], segLayers = [], segCount = 0, segLayerCount = 0;
+let curSeg = -1, dumpLines = null, dumpJobId = null, dumpOpen = false;
+const DUMP_LINE_H = 16;
+
+window.onPathMeta = (jobId, data) => {
+  if (!currentJob || currentJob.id !== jobId) return;
+  segLines = data.lines || [];
+  segLayers = data.layers || [];
+  segCount = data.count || 0;
+  segLayerCount = data.layer_count || 0;
+  const slider = $("scrub");
+  slider.max = Math.max(segCount - 1, 0);
+  $("scrubRow").style.display = segCount ? "block" : "none";
+  setScrub(segCount - 1, false);
+};
+
+function setScrub(idx, scrollDump) {
+  if (!segCount) return;
+  curSeg = Math.max(0, Math.min(segCount - 1, idx));
+  $("scrub").value = curSeg;
+  $("scrubInfo").textContent =
+    "区間 " + (curSeg + 1) + " / " + segCount +
+    "　層 " + (segLayers[curSeg] || "-") + " / " + segLayerCount +
+    "　G-code " + (segLines[curSeg] || "-") + " 行目";
+  if (window.setPathProgress) {
+    window.setPathProgress(curSeg >= segCount - 1 ? -1 : curSeg);
+  }
+  if (dumpOpen && dumpLines) {
+    const line = segLines[curSeg];
+    if (scrollDump && line) {
+      const view = $("dumpView");
+      view.scrollTop = Math.max(0, (line - 1) * DUMP_LINE_H -
+                                view.clientHeight / 2);
+    }
+    renderDump();
+  }
+}
+
+function escHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}
+
+function renderDump() {
+  if (!dumpLines) return;
+  const view = $("dumpView"), inner = $("dumpInner");
+  inner.style.height = dumpLines.length * DUMP_LINE_H + "px";
+  const start = Math.max(0, Math.floor(view.scrollTop / DUMP_LINE_H) - 2);
+  const count = Math.ceil(view.clientHeight / DUMP_LINE_H) + 5;
+  const curLine = curSeg >= 0 ? segLines[curSeg] : -1;
+  let html = "";
+  for (let i = start; i < Math.min(dumpLines.length, start + count); i++) {
+    html += '<div class="dumpLine' + (i + 1 === curLine ? " cur" : "") +
+      '" data-line="' + (i + 1) + '" style="top:' + i * DUMP_LINE_H +
+      'px"><span class="ln">' + (i + 1) + "</span>" +
+      escHtml(dumpLines[i]) + "</div>";
+  }
+  inner.innerHTML = html;
+}
+
+async function loadDump() {
+  if (!currentJob || dumpJobId === currentJob.id) return;
+  const jobId = currentJob.id;
+  dumpLines = ["読み込み中…"];
+  renderDump();
+  try {
+    const res = await fetch("/api/jobs/" + jobId + "/gcode");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const text = await res.text();
+    if (!currentJob || currentJob.id !== jobId) return;
+    dumpLines = text.split("\n");
+    dumpJobId = jobId;
+    setScrub(curSeg >= 0 ? curSeg : segCount - 1, true);
+  } catch (e) {
+    dumpLines = ["G-code の読み込みに失敗しました: " + e.message];
+    renderDump();
+  }
+}
+
+$("scrub").addEventListener("input", e => setScrub(Number(e.target.value), true));
+$("scrubAllBtn").addEventListener("click", () => setScrub(segCount - 1, true));
+function jumpLayer(delta) {
+  if (!segCount) return;
+  const cur = segLayers[curSeg] || 1;
+  const target = cur + delta;
+  let idx = segLayers.findIndex(l => l >= target);
+  if (idx < 0) idx = segCount - 1;
+  if (delta < 0 && segLayers[idx] > target) idx = Math.max(0, idx - 1);
+  setScrub(idx, true);
+}
+$("prevLayerBtn").addEventListener("click", () => jumpLayer(-1));
+$("nextLayerBtn").addEventListener("click", () => jumpLayer(1));
+$("dumpBtn").addEventListener("click", () => {
+  dumpOpen = !dumpOpen;
+  $("dumpView").style.display = dumpOpen ? "block" : "none";
+  $("dumpHint").style.display = dumpOpen ? "block" : "none";
+  if (dumpOpen) { loadDump(); setScrub(curSeg, true); }
+});
+$("dumpView").addEventListener("scroll", renderDump);
+$("dumpView").addEventListener("click", e => {
+  const el = e.target.closest(".dumpLine");
+  if (!el || !segCount) return;
+  const line = Number(el.dataset.line);
+  // その行以下で最後の区間へ (コメント行等は直前の区間)
+  let lo = 0, hi = segCount - 1, ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (segLines[mid] <= line) { ans = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  setScrub(ans, false);
+});
+
 async function selectJob(id) {
   if (!id) { currentJob = null; renderJob(null); return; }
   try {
@@ -946,6 +1084,10 @@ async function selectJob(id) {
     currentJob = data.job;
   } catch (e) { log("ジョブ取得エラー: " + e.message); return; }
   renderJob(currentJob);
+  segCount = 0; curSeg = -1;
+  $("scrubRow").style.display = "none";
+  if (dumpJobId !== currentJob.id) { dumpLines = null; dumpJobId = null; }
+  if (dumpOpen) loadDump();
   $("glView").style.display = "block";
   $("glHint").style.display = "block";
   if (window.showJobPath) {
@@ -1214,6 +1356,24 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 let renderer = null, scene = null, camera = null, controls = null, pathObj = null;
+let pathPos = null, pathSegCount = 0, headMarker = null;
+
+// スライダー位置までの区間だけ描き、先端にマーカーを置く。
+// idx = -1 は全体表示
+window.setPathProgress = (idx) => {
+  if (!pathObj) return;
+  if (idx < 0 || idx >= pathSegCount - 1) {
+    pathObj.geometry.setDrawRange(0, Infinity);
+    if (headMarker) headMarker.visible = false;
+    return;
+  }
+  pathObj.geometry.setDrawRange(0, (idx + 1) * 2);
+  if (headMarker && pathPos) {
+    const v = (idx * 2 + 1) * 3;
+    headMarker.position.set(pathPos[v], pathPos[v + 1], pathPos[v + 2]);
+    headMarker.visible = true;
+  }
+};
 
 function initGL() {
   const el = document.getElementById("glView");
@@ -1292,6 +1452,16 @@ window.showJobPath = async (jobId) => {
     }
     pathObj = lines;
     scene.add(lines);
+    pathPos = pos;
+    pathSegCount = data.count || (a.length / 6);
+    if (headMarker) { scene.remove(headMarker); headMarker = null; }
+    const mr = Math.max(0.8, Math.max(maxx - minx, maxy - miny) * 0.015);
+    headMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(mr, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff3860 }));
+    headMarker.visible = false;
+    scene.add(headMarker);
+    if (window.onPathMeta) window.onPathMeta(jobId, data);
 
     const center = new THREE.Vector3(
       (minx + maxx) / 2 - 90, (minz + maxz) / 2, -((miny + maxy) / 2 - 90));
