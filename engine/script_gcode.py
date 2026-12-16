@@ -193,6 +193,10 @@ class ScriptMachine:
         self.temp_switched = False
         self.steps = 0
         self.call_depth = 0
+        # 衝突チェック用: 堆積済み区間と空間グリッド (セル4mm)
+        self.deposited: list[tuple] = []
+        self.dep_grid: dict[tuple[int, int], list[int]] = {}
+        self.collision_warnings = 0
         self.env: dict[str, float] = {}
         self.funcs: dict[str, tuple[list[str], str]] = {}
         self.subs: dict[str, tuple[list[str], list, int]] = {}
@@ -279,6 +283,97 @@ class ScriptMachine:
                       f"warning: {lineno}行目: z={z:g} が低すぎます "
                       "(ベッドに当たります)")
 
+    # ---- 既存造形との衝突チェック
+    # script では z が下がる手順も書けるため、移動・押し出しの
+    # 経路が既に堆積したビード (上面高さ = 区間の z) より下を
+    # 通らないか調べる。水平距離が線幅未満で、既存上面が経路の
+    # 高さより 0.05mm 以上高い場合に警告する。始点で接続して
+    # いる区間 (直前の区間など) は対象外
+    _CELL = 4.0
+
+    def _record_segment(self, x1, y1, z1, x2, y2, z2):
+        idx = len(self.deposited)
+        self.deposited.append((x1, y1, z1, x2, y2, z2))
+        pad = self.s.line_width
+        cx0 = int((min(x1, x2) - pad) // self._CELL)
+        cx1 = int((max(x1, x2) + pad) // self._CELL)
+        cy0 = int((min(y1, y2) - pad) // self._CELL)
+        cy1 = int((max(y1, y2) + pad) // self._CELL)
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                self.dep_grid.setdefault((cx, cy), []).append(idx)
+
+    @staticmethod
+    def _seg_closest(p1, p2, p3, p4):
+        """2D区間同士の最接近点パラメータ (t, u) と距離。"""
+        d1 = (p2[0] - p1[0], p2[1] - p1[1])
+        d2 = (p4[0] - p3[0], p4[1] - p3[1])
+        r = (p1[0] - p3[0], p1[1] - p3[1])
+        a = d1[0] * d1[0] + d1[1] * d1[1]
+        e = d2[0] * d2[0] + d2[1] * d2[1]
+        f = d2[0] * r[0] + d2[1] * r[1]
+        if a <= 1e-12 and e <= 1e-12:
+            t = u = 0.0
+        elif a <= 1e-12:
+            t = 0.0
+            u = max(0.0, min(1.0, f / e))
+        elif e <= 1e-12:
+            u = 0.0
+            t = max(0.0, min(1.0, -(d1[0] * r[0] + d1[1] * r[1]) / a))
+        else:
+            c = d1[0] * r[0] + d1[1] * r[1]
+            b = d1[0] * d2[0] + d1[1] * d2[1]
+            denom = a * e - b * b
+            t = max(0.0, min(1.0, (b * f - c * e) / denom)) \
+                if denom > 1e-12 else 0.0
+            u = (b * t + f) / e
+            if u < 0.0:
+                u = 0.0
+                t = max(0.0, min(1.0, -c / a))
+            elif u > 1.0:
+                u = 1.0
+                t = max(0.0, min(1.0, (b - c) / a))
+        q1 = (p1[0] + d1[0] * t, p1[1] + d1[1] * t)
+        q2 = (p3[0] + d2[0] * u, p3[1] + d2[1] * u)
+        return t, u, math.hypot(q1[0] - q2[0], q1[1] - q2[1])
+
+    def _check_collision(self, pts, lineno: int, kind: str):
+        if not self.deposited or self.collision_warnings >= 20:
+            return
+        pad = self.s.line_width
+        for (x1, y1, z1), (x2, y2, z2) in zip(pts, pts[1:]):
+            cand: set[int] = set()
+            cx0 = int((min(x1, x2) - pad) // self._CELL)
+            cx1 = int((max(x1, x2) + pad) // self._CELL)
+            cy0 = int((min(y1, y2) - pad) // self._CELL)
+            cy1 = int((max(y1, y2) + pad) // self._CELL)
+            for cx in range(cx0, cx1 + 1):
+                for cy in range(cy0, cy1 + 1):
+                    cand.update(self.dep_grid.get((cx, cy), ()))
+            for idx in cand:
+                ax, ay, az, bx, by, bz = self.deposited[idx]
+                if max(az, bz) <= min(z1, z2) + 0.05:
+                    continue
+                # 始点で接続している区間は対象外 (直前の区間など)
+                if (math.hypot(ax - x1, ay - y1) < 0.01
+                        or math.hypot(bx - x1, by - y1) < 0.01):
+                    continue
+                t, u, dist = self._seg_closest((x1, y1), (x2, y2),
+                                               (ax, ay), (bx, by))
+                if dist >= pad * 0.9:
+                    continue
+                z_new = z1 + (z2 - z1) * t
+                z_old = az + (bz - az) * u
+                if z_old > z_new + 0.05:
+                    self.collision_warnings += 1
+                    self.warnings.append(
+                        f"warning: {lineno}行目: {kind} が既存造形に"
+                        f"ぶつかる可能性があります "
+                        f"({x1 + (x2 - x1) * t:.1f}, "
+                        f"{y1 + (y2 - y1) * t:.1f}) 付近で経路高さ "
+                        f"{z_new:.2f}mm < 既存上面 {z_old:.2f}mm")
+                    return
+
     def _layer_marker(self, z: float):
         """z が層境界を跨いだら層マーカーと環境切替を出す。"""
         s = self.s
@@ -358,6 +453,13 @@ class ScriptMachine:
             return
         dist = math.hypot(x - self.pos[0], y - self.pos[1])
         long_move = dist > base.RETRACT_MIN_TRAVEL_LW * self.s.line_width
+        if long_move and self.hop > 0:
+            hop_z = max(self.pos[2], z) + self.hop
+            self._check_collision(
+                [self.pos, (self.pos[0], self.pos[1], hop_z),
+                 (x, y, hop_z), (x, y, z)], lineno, "移動")
+        else:
+            self._check_collision([self.pos, (x, y, z)], lineno, "移動")
         if long_move:
             self._retract()
         if long_move and self.hop > 0:
@@ -389,6 +491,7 @@ class ScriptMachine:
             self.pos = (x, y, z)
             self.z_set = None
             return
+        self._check_collision([self.pos, (x, y, z)], lineno, "押し出し")
         thick = self.bead if bead is None else bead
         fl = self.flow if flow is None else flow
         self.e += dist * self.s.line_width * thick \
@@ -406,6 +509,8 @@ class ScriptMachine:
         bx, by = self._bed_xy(x, y)
         self.lines.append(f"G1 X{bx:.3f} Y{by:.3f} Z{z:.3f} "
                           f"{self._e_str()} F{speed * 60:.0f}")
+        self._record_segment(self.pos[0], self.pos[1], self.pos[2],
+                             x, y, z)
         self.prev_xy = (self.pos[0], self.pos[1])
         self.pos = (x, y, z)
         self.z_set = None

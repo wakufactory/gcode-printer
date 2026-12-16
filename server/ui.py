@@ -172,7 +172,7 @@ model: cup(12, 8, height)   # マクロ呼び出し</pre>
         <li>代入 <code>名前 = 式</code> (<code>z = 式</code> は現在高さの設定)、<code>for i in range(a, b):</code>、<code>if 式:</code> / <code>else:</code>、<code>def 名前(args):</code> サブルーチン</li>
         <li>状態: <code>speed:</code> 速度 mm/s、<code>bead:</code> ビード厚 mm (既定は層高、空中ストランドは 0.8*lw 程度)、<code>flow:</code> 流量倍率、<code>fan:</code> %、<code>temp:</code> / <code>bed:</code> ℃、<code>hop:</code> mm、<code>retract_len:</code> mm</li>
         <li>コマンド: <code>move(x, y[, z])</code> トラベル (長い移動は自動リトラクト+ホップ)、<code>line(x, y[, z])</code> 押し出し (speed=/bead=/flow= で区間上書き)、<code>move_rel</code> / <code>line_rel</code>、<code>rect(w, h, walls=, cx=, cy=)</code>、<code>ring(r, walls=, cx=, cy=, seg=)</code>、<code>pause()</code>、<code>retract()</code> / <code>unretract()</code>、<code>dwell(sec)</code>、<code>raw: 行</code></li>
-        <li>層マーカーは z が層境界を跨いだとき自動。座標は中心原点</li>
+        <li>層マーカーは z が層境界を跨いだとき自動。座標は中心原点。既存造形より下を通る移動・押し出しは衝突警告が出る</li>
       </ul>
       <p>layers の図形: <code>ring(12, hole=8, exp=2, rot=0, seg=128)</code> / <code>rect(20, 10, hole_w=10, hole_h=5, rot=0)</code> / <code>poly(-5, -5; 5, -5; 0, 8) hole(...)</code>。<code>seg: 64</code> の行で以降の ring の分割数を変えられます。</p>
       <h4>式</h4>
