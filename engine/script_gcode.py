@@ -197,6 +197,10 @@ class ScriptMachine:
         self.deposited: list[tuple] = []
         self.dep_grid: dict[tuple[int, int], list[int]] = {}
         self.collision_warnings = 0
+        # 進捗表示 (M73 P/R) 用の推定時間とチェックポイント
+        self.est_time = 0.0
+        self.checkpoints: list[tuple[int, float]] = []
+        self._last_checkpoint_t = 0.0
         self.env: dict[str, float] = {}
         self.funcs: dict[str, tuple[list[str], str]] = {}
         self.subs: dict[str, tuple[list[str], list, int]] = {}
@@ -254,6 +258,29 @@ class ScriptMachine:
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise _err(lineno, f"数値が必要です: {text}")
         return float(v)
+
+    def _tick(self, seconds: float):
+        """推定時間を進め、30秒ごとに M73 P/R の挿入点を記録する。
+
+        層番号と時間は比例しない造形 (下層ほど柱が多い等) でも
+        プリンタ側で進捗と残り時間が分かるように、生成後に
+        全体時間で割って M73 P<進捗%> R<残り分> を挿入する。
+        """
+        self.est_time += seconds
+        if self.est_time - self._last_checkpoint_t >= 30.0:
+            self.checkpoints.append((len(self.lines), self.est_time))
+            self._last_checkpoint_t = self.est_time
+
+    def _insert_progress(self):
+        total = self.est_time
+        if total <= 0:
+            return
+        points = self.checkpoints + [(len(self.lines), total)]
+        for idx, t in reversed(points):
+            pct = min(100, round(100 * t / total))
+            remain = 0 if t >= total else math.ceil((total - t) / 60)
+            self.lines.insert(idx, f"M73 P{pct} R{remain} "
+                                   "; progress (script)")
 
     # ---- G-code 出力の下請け
     def _e_str(self) -> str:
@@ -422,6 +449,7 @@ class ScriptMachine:
         self.lines.append(
             f"G1 {self._e_str()} F{self.s.retract_speed * 60:.0f} ; retract")
         self.retracted = True
+        self._tick(self.retract_len / self.s.retract_speed)
 
     def _unretract(self):
         if not self.retracted:
@@ -431,6 +459,7 @@ class ScriptMachine:
             f"G1 {self._e_str()} F{self.s.retract_speed * 60:.0f} "
             "; unretract")
         self.retracted = False
+        self._tick(self.retract_len / self.s.retract_speed)
 
     def _travel(self, x: float, y: float, z: float, lineno: int):
         self._check_bounds(x, y, z, lineno)
@@ -440,6 +469,8 @@ class ScriptMachine:
         self.lines.append(cmd)
         if self.pos:
             self.prev_xy = (self.pos[0], self.pos[1])
+            self._tick(math.dist(self.pos, (x, y, z))
+                       / self.s.travel_speed)
         self.pos = (x, y, z)
         self.z_set = None
 
@@ -509,6 +540,7 @@ class ScriptMachine:
         bx, by = self._bed_xy(x, y)
         self.lines.append(f"G1 X{bx:.3f} Y{by:.3f} Z{z:.3f} "
                           f"{self._e_str()} F{speed * 60:.0f}")
+        self._tick(dist / speed)
         self._record_segment(self.pos[0], self.pos[1], self.pos[2],
                              x, y, z)
         self.prev_xy = (self.pos[0], self.pos[1])
@@ -651,6 +683,7 @@ class ScriptMachine:
         elif name == "dwell":
             need(1, 1)
             self.lines.append(f"G4 S{pos[0]:g} ; dwell (script)")
+            self._tick(pos[0])
         else:
             raise _err(lineno, f"未知のコマンド '{name}' です "
                                "(move / line / rect / ring / pause / "
@@ -786,10 +819,12 @@ class ScriptMachine:
                 self.lines.append(f"; OBJECT_ID: {s.object_id}")
             self.lines.append("; FEATURE: Outer wall")
             self.lines.append(f"; LINE_WIDTH: {base._fmt_num(s.line_width)}")
+        self.checkpoints.append((len(self.lines), 0.0))
         self.exec_block(stmts)
         if self.segments == 0:
             raise ScriptError("押し出しが1つもありません "
                               "(line / rect / ring を書いてください)")
+        self._insert_progress()
         self._finish()
         if not s.native_style:
             self.lines.append("M83 ; restore relative E "
@@ -802,6 +837,7 @@ class ScriptMachine:
                  "z_min": self.z_min or 0.0, "z_max": self.z_max,
                  "layers": self.max_layer,
                  "max_volumetric_mm3s": self.max_vol,
+                 "est_time_sec": self.est_time,
                  "warnings": self.warnings}
         return "\n".join(self.lines) + "\n", stats
 
