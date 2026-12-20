@@ -187,8 +187,8 @@ class ScriptMachine:
         self.max_vol = 0.0
         self.z_min = None
         self.z_max = 0.0
-        self.max_layer = 1
-        self.prev_layer = None
+        self.layer_count = 0
+        self.layer_z: float | None = None
         self.prev_fan = None
         self.temp_switched = False
         self.steps = 0
@@ -402,22 +402,29 @@ class ScriptMachine:
                     return
 
     def _layer_marker(self, z: float):
-        """z が層境界を跨いだら層マーカーと環境切替を出す。"""
+        """z の段差で層を数えて層マーカーと環境切替を出す。
+
+        層番号は実際の段差で数えた連番にする。z / 層高 で計算
+        すると、script の段差 (例 0.3mm) がテンプレート層高
+        (0.2mm) と違うときに番号が飛び、ファームウェアが層
+        progress を進めなくなる。ブリッジの微小な z オフセット
+        (0.03mm 程度) で層が増えないよう、段差が層高の 3/4
+        以上で新層とする。z が下がる手順では層は増えない
+        (単調増加のみ)。
+        """
         s = self.s
-        # 1.2 / 0.2 = 5.999... のような浮動小数点の誤差で層を
-        # 飛ばさないよう微小量を足す
-        layer_num = max(1, int(z / s.layer_height + 1e-6)) \
-            if s.layer_height else 1
-        # 層番号は単調増加のみ (枠の上から少し低い高さへ糸を張る
-        # ような手順で層表示が逆戻りしないように)
-        if self.prev_layer is not None and layer_num <= self.prev_layer:
-            return
-        self.prev_layer = layer_num
-        self.max_layer = max(self.max_layer, layer_num)
+        if self.layer_z is not None:
+            if z - self.layer_z < s.layer_height * 0.75 - 1e-9:
+                return
+            step = z - self.layer_z
+        else:
+            step = z
+        self.layer_z = z
+        self.layer_count += 1
+        layer_num = self.layer_count
         self.lines.append("; CHANGE_LAYER")
-        self.lines.append(
-            f"; Z_HEIGHT: {base._fmt_num(layer_num * s.layer_height)}")
-        self.lines.append(f"; LAYER_HEIGHT: {base._fmt_num(s.layer_height)}")
+        self.lines.append(f"; Z_HEIGHT: {base._fmt_num(z)}")
+        self.lines.append(f"; LAYER_HEIGHT: {base._fmt_num(step)}")
         self.lines.append(f"M73 L{layer_num}")
         self.lines.append(f"M991 S0 P{layer_num - 1} ;notify layer change")
         if layer_num >= 2 and not self.temp_switched:
@@ -835,7 +842,7 @@ class ScriptMachine:
                  "filament_g": filament * s.filament_area
                  * s.filament_density / 1000.0,
                  "z_min": self.z_min or 0.0, "z_max": self.z_max,
-                 "layers": self.max_layer,
+                 "layers": self.layer_count,
                  "max_volumetric_mm3s": self.max_vol,
                  "est_time_sec": self.est_time,
                  "warnings": self.warnings}
