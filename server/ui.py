@@ -793,10 +793,32 @@ function fmtDur(sec) {
   return m < 60 ? (m + "分")
     : (Math.floor(m / 60) + "時間" + (m % 60 ? (m % 60) + "分" : ""));
 }
+// 印刷終了を検出したら終了時刻と最終層を記録する。完了後も
+// 経過時間の表示を消さず、終了時点の値で固定して出し続ける
+// (次の印刷開始で上書きされるまで)
+function notePrintEnd(st) {
+  const state = st.gcode_state || "";
+  if (!startMatches(st)) return;
+  if (["FINISH", "FAILED"].includes(state) && !printStart.end) {
+    printStart.end = Date.now();
+    printStart.finalLayer = Number(st.layer_num) || null;
+    printStart.finalTotal = Number(st.total_layer_num) || null;
+    savePrintStart();
+  }
+  // 同名ジョブの再印刷が始まっていたら終了記録を消す
+  if (["RUNNING", "PAUSE", "PREPARE"].includes(state) &&
+      printStart.end && Number(st.layer_num) <= 1) {
+    printStart.end = null;
+    savePrintStart();
+  }
+}
 function elapsedText(st) {
-  if (!["RUNNING", "PAUSE", "PREPARE"].includes(st.gcode_state || "")) return "";
+  const state = st.gcode_state || "";
+  const active = ["RUNNING", "PAUSE", "PREPARE"].includes(state);
   if (!startMatches(st)) return "";
-  const now = Date.now();
+  // 完了・エラー・その後の待機中も、終了時刻で固定した経過を出す
+  if (!active && !printStart.end) return "";
+  const now = active ? Date.now() : printStart.end;
   if (printStart.l1) {
     return " 経過 準備" + fmtDur((printStart.l1 - printStart.t) / 1000) +
            "/印刷" + fmtDur((now - printStart.l1) / 1000);
@@ -888,6 +910,7 @@ async function refreshStatus() {
     // 時間見積もり基準で実態と合わないので出さない)。経過時間
     // (準備/印刷) と、印刷側の経過からの残り時間予想を添える
     noteLayerStart(st);
+    notePrintEnd(st);
     notePrintLog(st);
     noteRate(st);
     // 再開ボタンは一時停止中だけ有効。一時停止を抜けたら
@@ -896,9 +919,17 @@ async function refreshStatus() {
     if (alertIsPause && st.gcode_state !== "PAUSE") hideAlert();
     const lines = ["プリンタ: " + cfg.host,
                    "状態=" + stateLabel(st)];
-    if (st.layer_num != null && st.total_layer_num) {
-      const pct = Math.round(100 * st.layer_num / st.total_layer_num);
-      lines.push("層=" + st.layer_num + "/" + st.total_layer_num +
+    // 完了後はプリンタ側の層数が消えても最終層を出し続ける
+    const layerNum = st.layer_num != null ? st.layer_num
+      : (printStart && printStart.end ? printStart.finalLayer : null);
+    const layerTotal = st.total_layer_num
+      || (printStart && printStart.end ? printStart.finalTotal : null);
+    if (layerNum != null && layerTotal) {
+      let pct = Math.round(100 * layerNum / layerTotal);
+      // 最終層に入っても印刷終了までは完了扱いにしない
+      // (四捨五入で 100% になる場合も含め 99% で止める)
+      if (st.gcode_state !== "FINISH") pct = Math.min(pct, 99);
+      lines.push("層=" + layerNum + "/" + layerTotal +
                  " (" + pct + "%)");
       const el = (elapsedText(st) + etaText(st)).trim();
       if (el) lines.push(el);
